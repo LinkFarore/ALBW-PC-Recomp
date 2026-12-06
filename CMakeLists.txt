@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
-project(albw_recomp VERSION 0.9.0 LANGUAGES C CXX)
+project(albw_recomp VERSION 0.9.1 LANGUAGES C CXX)
+
+# Where the in-game updater looks for new releases (owner/repository on GitHub).
+set(ALBW_UPDATE_REPO "LinkFarore/ALBW-PC-Recomp" CACHE STRING "GitHub repository the updater checks")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -221,7 +224,7 @@ if(ALBW_GENERATED_DIR)
     add_executable(albw runtime/albw/albw_main.cpp runtime/albw/albw_layout.cpp runtime/albw/albw_context.cpp
       runtime/albw/albw_session.cpp runtime/albw/albw_control.cpp runtime/albw/albw_rom.cpp runtime/albw/albw_romfs_patch.cpp runtime/albw/albw_text_patch.cpp runtime/albw/albw_keyboard.cpp
       runtime/albw/albw_compiled_functions.cpp
-      runtime/albw/albw_input.cpp runtime/albw/albw_settings.cpp runtime/albw/albw_menu.cpp runtime/albw/albw_touch.cpp runtime/albw/albw_crashlog.cpp runtime/albw/albw_selftest.cpp runtime/albw/albw_widescreen.cpp
+      runtime/albw/albw_input.cpp runtime/albw/albw_settings.cpp runtime/albw/albw_menu.cpp runtime/albw/albw_touch.cpp runtime/albw/albw_crashlog.cpp runtime/albw/albw_selftest.cpp runtime/albw/albw_widescreen.cpp runtime/albw/albw_update.cpp
       ${ALBW_IMGUI_DIR}/backends/imgui_impl_sdl2.cpp
       ${CMAKE_BINARY_DIR}/embedded/menu_font.inc)
     # The menu's font, embedded (runtime/third_party/fonts).
@@ -232,7 +235,8 @@ if(ALBW_GENERATED_DIR)
       DEPENDS runtime/third_party/fonts/Roboto-Medium.ttf cmake/embed_file.cmake)
     target_include_directories(albw PRIVATE ${CMAKE_BINARY_DIR}/embedded ${AZAHAR_SOURCE_DIR}/externals/lodepng/lodepng)
     target_link_libraries(albw PRIVATE albw_game albw_ctr albw_gpu albw_audio SDL2::SDL2-static)
-    target_compile_definitions(albw PRIVATE SDL_MAIN_HANDLED ALBW_VERSION="${PROJECT_VERSION}")
+    target_compile_definitions(albw PRIVATE SDL_MAIN_HANDLED ALBW_VERSION="${PROJECT_VERSION}"
+                               ALBW_UPDATE_REPO="${ALBW_UPDATE_REPO}")
     if(WIN32)
       # No console window (messages go to albw.log; --console opens one), the
       # icon and the version information.
@@ -241,6 +245,7 @@ if(ALBW_GENERATED_DIR)
       configure_file(packaging/albw.rc.in ${CMAKE_BINARY_DIR}/albw.rc @ONLY)
       target_sources(albw PRIVATE ${CMAKE_BINARY_DIR}/albw.rc)
       target_link_options(albw PRIVATE -mwindows)
+      target_link_libraries(albw PRIVATE winhttp)  # the updater
     endif()
 
     target_include_directories(albw PRIVATE ${AZAHAR_SOURCE_DIR}/externals/zstd/lib)

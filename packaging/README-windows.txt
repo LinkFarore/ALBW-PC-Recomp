@@ -97,6 +97,13 @@ Options (from a shortcut or the command line; they override the menu):
   --enhance            start with the enhanced look on
   --original-hud       keep the hearts and A prompt where the 3DS has them
 
+Updating
+--------
+When a new version is out, the game says so when it starts. Press Esc, open
+About, and choose "Download and install", then "Restart now". Only the
+program's files are replaced: saves, settings, save states and texture packs
+stay. Turn the check off on the same page if you'd rather not.
+
 What's not there yet
 --------------------
 - StreetPass and other online features.

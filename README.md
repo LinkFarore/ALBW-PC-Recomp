@@ -90,6 +90,12 @@ screen**.
 **Requirements:** Windows 10 or 11 (64-bit) and a graphics card with Vulkan 1.1 (most
 cards from 2016 on). Only the **USA** version is supported.
 
+**Updating:** from 0.9.1 on, the game checks for a new release when it starts and tells
+you when there is one. Press **Esc → About → Download and install**, then **Restart
+now**. Only the program's files are replaced; your saves, settings, save states and
+texture packs stay as they are. (Coming from 0.9.0, download 0.9.1 once by hand and
+unzip it over your old folder.)
+
 ## Controls
 
 Every control can be changed in the menu's **Controls** page.

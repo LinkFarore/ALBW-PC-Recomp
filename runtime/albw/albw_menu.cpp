@@ -1,5 +1,6 @@
 // See albw_menu.h.
 #include "albw_menu.h"
+#include "albw_update.h"
 
 #include <imgui.h>
 #include <imgui_impl_sdl2.h>
@@ -695,11 +696,79 @@ void Menu::DrawAbout(const Status& status) {
     ImGui::Text("Graphics: %s", status.Vulkan ? (status.GpuName.empty() ? std::string("Vulkan") : "Vulkan, " + status.GpuName).c_str()
                                               : "software renderer");
     ImGui::Spacing();
+    DrawUpdates();
     Heading("Thanks");
     Help("Azahar and Citra (GPL-2.0-or-later): the 3DS graphics core and texture packs.\n"
          "Dear ImGui (MIT): this menu.  SDL2 (zlib): window, controllers and sound.\n"
          "Roboto (Apache-2.0): the menu's font.\n"
          "The port is free software under the GPL-3.0; see the licence files next to the program.");
+}
+
+void Menu::DrawUpdates() {
+    Heading("Updates");
+    if (!mUpdater) return;
+    Updater& u = *mUpdater;
+    const float w = ImGui::GetFontSize() * 11;
+    using State = Updater::State;
+    switch (u.GetState()) {
+    case State::Idle:
+        if (ImGui::Button("Check for updates", {w, 0})) u.Check();
+        break;
+    case State::Checking:
+        ImGui::TextUnformatted("Checking...");
+        break;
+    case State::UpToDate:
+        ImGui::TextUnformatted("You have the latest version.");
+        if (ImGui::Button("Check again", {w, 0})) u.Check();
+        break;
+    case State::Available:
+    case State::Failed: {
+        if (u.GetState() == State::Failed) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.42f, 1));
+            ImGui::TextWrapped("%s", u.Error().c_str());
+            ImGui::PopStyleColor();
+        }
+        const std::string latest = u.Latest();
+        if (!latest.empty() && CompareVersions(latest,
+#ifdef ALBW_VERSION
+                                               ALBW_VERSION
+#else
+                                               "0"
+#endif
+                                               ) > 0) {
+            ImGui::Text("Version %s is available.", latest.c_str());
+            if (ImGui::Button("Download and install", {w, 0})) u.Install();
+            Help("Replaces the program's files; your saves, settings, save states and texture packs stay "
+                 "as they are. About 36 MB.");
+            const std::string notes = u.Notes();
+            if (!notes.empty()) {
+                ImGui::Spacing();
+                ImGui::BeginChild("notes", {0, ImGui::GetFontSize() * 9}, ImGuiChildFlags_Borders);
+                ImGui::TextWrapped("%s", notes.c_str());
+                ImGui::EndChild();
+            }
+        } else if (ImGui::Button("Try again", {w, 0})) {
+            u.Check();
+        }
+        if (ImGui::Button("Open the Releases page", {w, 0})) SDL_OpenURL(u.ReleasesPage().c_str());
+        break;
+    }
+    case State::Downloading: {
+        ImGui::Text("Downloading version %s...", u.Latest().c_str());
+        ImGui::ProgressBar(u.Progress(), {w * 1.5f, 0});
+        break;
+    }
+    case State::Ready:
+        ImGui::Text("Version %s is installed.", u.Latest().c_str());
+        Help("Restart to use it. Save in the game first: progress since the last save is lost.");
+        if (ImGui::Button("Restart now", {w, 0})) {
+            if (u.Relaunch() && mHooks.Quit) mHooks.Quit();
+            else Notify("Couldn't start the new version: start albw.exe again yourself");
+        }
+        break;
+    }
+    ImGui::Spacing();
+    if (Check("Check for updates when the game starts", &mSettings.CheckForUpdates)) Changed();
 }
 
 }  // namespace albw

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.1
+
+- **Updates from inside the game:** it checks GitHub for a new release when it starts
+  (can be turned off), and Esc → About → *Download and install* updates it in place,
+  leaving saves, settings, save states and texture packs alone.
+- **Smoother sound:** the audio buffer grows by itself if a slow moment (a scene
+  loading, a dialogue opening) would make the sound stutter, and shrinks back after.
+- **albw.log works again** when the game is started from Explorer (it was empty in
+  0.9.0), and now notes slow frames and sound gaps, to help find stutters.
+- The self-test's window stays responsive if you click it while it runs.
+- New logo and program icon.
+
 ## 0.9.0 — first public release
 
 - The whole game, recompiled to native code, played from your own dump of the USA version.

@@ -57,7 +57,7 @@ private:
 
 }  // namespace
 
-int RunControlLoop(Session& game, const ControlExtension& extension) {
+int RunControlLoop(Session& game, const ControlExtension& extension, const std::function<void()>& onFrame) {
     WavRecorder wav;
     std::printf("ok ready\n");
     std::fflush(stdout);
@@ -71,6 +71,7 @@ int RunControlLoop(Session& game, const ControlExtension& extension) {
             in >> n;
             bool ok = true;
             for (long i = 0; i < n && ok; ++i) {
+                if (onFrame) onFrame();
                 ok = game.Frame();
                 wav.Write(game.TakeAudio());
             }

@@ -57,6 +57,12 @@ themselves once the repository has them.
      saying that the game files aren't included and you need your own dump.
    - Drag the zip into *Attach binaries*. Tick *Set as the latest release*. Publish.
 
+The in-game updater (0.9.1 and later) reads the **latest** release: its tag must look
+like `v1.2.3` (higher than the running version) and it must have an attached file whose
+name ends in `-windows-x64.zip`, laid out like the one `package_release.sh` makes.
+Pre-releases are ignored by it. If a release's `albw-usa.process.json` changes, the
+updater removes `data/` so the next start prepares it again from the player's dump.
+
 ## Never in the repository
 
 The dump, `data/`, `code.bin`, RomFS files, `work/generated`, compiled game objects,

@@ -50,6 +50,7 @@ struct Settings {
     // The 3DS earns Play Coins (for Hint Ghosts) as you walk with it; a PC
     // can't, so the coins are kept full (300) instead.
     bool FullPlayCoins = true;
+    bool CheckForUpdates = true;  // ask GitHub for a newer release when the game starts
     bool ShowFps = false;
 
     InputBindings Input = DefaultBindings();

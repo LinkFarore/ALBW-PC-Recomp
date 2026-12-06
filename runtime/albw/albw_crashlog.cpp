@@ -23,6 +23,7 @@ namespace {
 // CRT file descriptors: the original console (stderr) and the log file.
 int gConsoleFd = -1;
 int gLogFd = -1;
+volatile LONG gTeeRunning = 0;  // the thread copying the redirected stdout/stderr to both
 
 void WriteBoth(const char* data, unsigned size) {
     if (gConsoleFd >= 0) _write(gConsoleFd, data, size);
@@ -101,19 +102,26 @@ void StartLogFile(const std::filesystem::path& path) {
     if (gLogFd < 0) return;
     std::fflush(stdout);
     std::fflush(stderr);
-    gConsoleFd = _dup(_fileno(stderr));  // where stderr went: the console
+    // A Windows (GUI) program started from Explorer has no stdout/stderr at
+    // all (_fileno gives -2), and _dup2 onto them would fail: give them a
+    // file first so they can be redirected into the log.
+    if (_fileno(stdout) < 0) std::freopen("NUL", "w", stdout);
+    if (_fileno(stderr) < 0) std::freopen("NUL", "w", stderr);
+    gConsoleFd = _dup(_fileno(stderr));  // where stderr went: the console (or nowhere)
     // stdout and stderr into a pipe; a thread copies it to the console and the file.
     int fds[2];
-    if (_pipe(fds, 1 << 16, _O_BINARY) != 0) return;
+    if (_pipe(fds, 1 << 16, _O_BINARY | _O_NOINHERIT) != 0) return;
     _dup2(fds[1], _fileno(stderr));
     _dup2(fds[1], _fileno(stdout));
     _close(fds[1]);
     setvbuf(stderr, nullptr, _IONBF, 0);
     setvbuf(stdout, nullptr, _IOLBF, 4096);
+    gTeeRunning = 1;
     std::thread([readFd = fds[0]] {
         char buffer[4096];
         int n = 0;
         while ((n = _read(readFd, buffer, sizeof buffer)) > 0) WriteBoth(buffer, unsigned(n));
+        InterlockedExchange(&gTeeRunning, 0);
     }).detach();
 }
 
@@ -138,7 +146,17 @@ void InstallCrashHandler() {
     std::set_terminate([] { OnAbort(0); });
     // A normal exit leaves a line too, so an unexpected close can be told
     // from a crash.
-    std::atexit([] { Logf("[exit] the game closed normally\n"); });
+    std::atexit([] {
+        // Let the copying thread finish what's still in the pipe first.
+        if (gTeeRunning) {
+            std::fflush(stdout);
+            std::fflush(stderr);
+            _close(_fileno(stdout));
+            _close(_fileno(stderr));
+            for (int i = 0; i < 50 && gTeeRunning; ++i) Sleep(10);  // at most half a second
+        }
+        Logf("[exit] the game closed normally\n");
+    });
 }
 
 }  // namespace albw

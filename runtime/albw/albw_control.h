@@ -13,6 +13,8 @@ namespace albw {
 using ControlExtension = std::function<bool(const std::string& command, std::istream& args)>;
 
 // Runs the control protocol until "quit" or end of input.  Returns 0.
-int RunControlLoop(Session& session, const ControlExtension& extension = {});
+// `onFrame` (optional) runs before every frame the "frames" command runs.
+int RunControlLoop(Session& session, const ControlExtension& extension = {},
+                   const std::function<void()>& onFrame = {});
 
 }  // namespace albw

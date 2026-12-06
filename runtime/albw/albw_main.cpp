@@ -24,6 +24,7 @@
 //   F5 / F8 quick save / load state
 #include "albw_control.h"
 #include "albw_crashlog.h"
+#include "albw_update.h"
 #include "albw_selftest.h"
 #include "albw_context.h"
 #include "albw_input.h"
@@ -194,9 +195,9 @@ int main(int argc, char** argv) {
         std::freopen("CONOUT$", "w", stderr);
     }
 #endif
-    std::fprintf(stderr, "ALBW PC Recomp %s\n", ALBW_VERSION);
     // albw.log next to the program (the console, and crash reports).
     if (!control) albw::StartLogFile(baseDir / (selftest ? "selftest.log" : "albw.log"));
+    std::fprintf(stderr, "ALBW PC Recomp %s\n", ALBW_VERSION);
     albw::InstallCrashHandler();
     // The self-test plays the game in a second copy of the program (--control).
     if (selftest) return albw::RunSelfTest(baseDir, soakMinutes);
@@ -435,6 +436,13 @@ int main(int argc, char** argv) {
         }
         applySettings();
 
+        // Updates from the GitHub Releases page (the menu's About page).
+        albw::Updater updater(baseDir, ALBW_VERSION);
+        updater.CleanUp();
+        menu.SetUpdater(&updater);
+        if (settings.CheckForUpdates && !control && menuReady) updater.Check();
+        bool updateNoticed = false;
+
         // ---- Following the game ----
         // After each frame: the touch screen comes up for the game's menus,
         // and the HUD pieces follow what it shows (fading over ~8 frames).
@@ -612,8 +620,15 @@ int main(int argc, char** argv) {
             game.SetAudioEnabled(true);
             int menuPage = -1;
             (void)menuPage;
+            // Keep the window answering Windows (else it turns "Not
+            // responding" when clicked); its input is ignored here.
+            auto pumpWindow = [] {
+                SDL_PumpEvents();
+                SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+            };
             auto stepFrames = [&](int n, albw::ActionSet held, float rx, float ry) {
                 for (int i = 0; i < n && game.Alive(); ++i) {
+                    pumpWindow();
                     handleInput(held, rx, ry, false);
                     buildUi();
                     pushLayout();
@@ -647,10 +662,22 @@ int main(int argc, char** argv) {
                     std::printf("ok\n");
                     return true;
                 }
+                if (cmd == "update") {  // update check|install|state|relaunch: the updater, for tests
+                    std::string what;
+                    args >> what;
+                    if (what == "check") updater.Check();
+                    else if (what == "install") updater.Install();
+                    else if (what == "relaunch") std::printf("relaunched %d\n", int(updater.Relaunch()));
+                    static const char* names[] = {"idle", "checking", "up-to-date", "available", "downloading", "ready", "failed"};
+                    std::printf("update %s latest=%s progress=%.2f error=%s\nok\n", names[int(updater.GetState())],
+                                updater.Latest().c_str(), updater.Progress(), updater.Error().c_str());
+                    return true;
+                }
                 if (cmd == "follow") {  // follow N: N frames, the layout following the game as when playing
                     int n = 0;
                     args >> n;
                     for (int i = 0; i < n && game.Alive(); ++i) {
+                        pumpWindow();
                         game.Frame();
                         game.TakeAudio();
                         followGame();
@@ -764,13 +791,15 @@ int main(int argc, char** argv) {
                     return true;
                 }
                 return false;
-            });
+            }, pumpWindow);
         }
 
         // Audio: the DSP's 32728 Hz stereo, queued as it's mixed.  The audio
-        // device is the clock: a frame runs whenever less than ~70 ms of sound
-        // is queued, so the game runs at exactly the speed the sound plays and
-        // a slow frame (a shader compiling) is absorbed by the queue.
+        // device is the clock: a frame runs whenever less than the target
+        // (90 ms to start) of sound is queued, so the game runs at exactly the
+        // speed the sound plays and a slow frame (a shader compiling, a scene
+        // loading) is absorbed by the queue.  If the queue runs dry anyway the
+        // target grows (up to 200 ms) and shrinks back slowly while all is well.
         SDL_AudioDeviceID audio = 0;
         if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
             std::fprintf(stderr, "no audio: %s\n", SDL_GetError());
@@ -790,10 +819,14 @@ int main(int argc, char** argv) {
             if (audio) SDL_PauseAudioDevice(audio, 0);
         }
         constexpr Uint32 kBytesPerSecond = albw::Session::AudioSampleRate * 4;
-        const Uint32 targetQueued = kBytesPerSecond * 70 / 1000;
+        constexpr Uint32 kMinTargetMs = 90, kMaxTargetMs = 200;
+        Uint32 targetMs = kMinTargetMs;
+        uint64_t framesSinceUnderrun = 0;
+        auto targetQueued = [&] { return kBytesPerSecond / 1000 * targetMs; };
         const Uint32 maxQueued = kBytesPerSecond / 2;  // safety: never more than 0.5 s behind
         uint64_t statFrames = 0, statUnderruns = 0;
-        double statWorstMs = 0, statSumMs = 0;
+        double statWorstMs = 0, statSumMs = 0, lastFrameMs = 0;
+        int slowFrameLogs = 0;
         auto statStart = clock::now();
 
         const auto frameTime = std::chrono::nanoseconds(16'713'000);  // 59.83 Hz
@@ -804,6 +837,10 @@ int main(int argc, char** argv) {
             albw::SaveSettings(settings, settingsPath);
         }
         while (running && game.Alive()) {
+            if (!updateNoticed && updater.GetState() == albw::Updater::State::Available) {
+                updateNoticed = true;
+                menu.Notify("Version " + updater.Latest() + " is out: Esc, then About, to update");
+            }
             SDL_Event ev;
             while (SDL_PollEvent(&ev)) {
                 if (menuReady && menu.ProcessEvent(ev)) continue;
@@ -879,15 +916,30 @@ int main(int argc, char** argv) {
 
             // Pace: by the audio queue when there's sound, else by the clock.
             if (audio) {
-                while (running && SDL_GetQueuedAudioSize(audio) > targetQueued) {
+                while (running && SDL_GetQueuedAudioSize(audio) > targetQueued()) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 }
-                if (SDL_GetQueuedAudioSize(audio) == 0 && statFrames > 0) ++statUnderruns;
+                if (SDL_GetQueuedAudioSize(audio) == 0 && statFrames > 0) {
+                    ++statUnderruns;
+                    framesSinceUnderrun = 0;
+                    if (targetMs < kMaxTargetMs) {
+                        targetMs = std::min(kMaxTargetMs, targetMs + 20);
+                        std::fprintf(stderr, "[audio] the sound ran dry after a %.0f ms frame; buffer now %u ms\n",
+                                     lastFrameMs, targetMs);
+                    }
+                } else if (++framesSinceUnderrun % 1800 == 0 && targetMs > kMinTargetMs) {
+                    targetMs -= 10;  // 30 s without a gap: give some latency back
+                }
             }
             const auto frameStart = clock::now();
             game.Frame();  // the Vulkan backend presents at vblank
             {
                 const double ms = std::chrono::duration<double, std::milli>(clock::now() - frameStart).count();
+                lastFrameMs = ms;
+                if (ms > 50 && slowFrameLogs < 200) {
+                    ++slowFrameLogs;
+                    std::fprintf(stderr, "[perf] slow frame: %.0f ms\n", ms);
+                }
                 statSumMs += ms;
                 statWorstMs = std::max(statWorstMs, ms);
                 if (++statFrames % 600 == 0) {

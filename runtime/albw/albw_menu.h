@@ -13,6 +13,8 @@
 
 namespace albw {
 
+class Updater;
+
 class Menu {
 public:
     struct Hooks {
@@ -54,6 +56,8 @@ public:
 
     // A short notice in the corner ("Layout: stacked").
     void Notify(std::string text);
+    // The About page's update section uses this (optional).
+    void SetUpdater(Updater* updater) { mUpdater = updater; }
     // Builds this frame's UI (between ImGui::NewFrame and ImGui::Render).
     void Draw(const Status& status);
 
@@ -75,6 +79,7 @@ private:
     void DrawAudio();
     void DrawControls(const Status& status);
     void DrawAbout(const Status& status);
+    void DrawUpdates();
     void DrawCapturePopup();
     void ScanTexturePack();
 
@@ -91,6 +96,7 @@ private:
     std::string mNotice;
     double mNoticeUntil = 0;
     std::string mStateMessage;
+    Updater* mUpdater = nullptr;
     // Texture pack scan (when the page is opened).
     struct {
         bool Scanned = false;
