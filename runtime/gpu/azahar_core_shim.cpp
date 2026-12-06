@@ -55,10 +55,37 @@ MemoryRef MemorySystem::GetPhysicalRef(PAddr address) {
 // Hardware rasterizers mark pages they hold copies of so Azahar's CPU can trap
 // accesses.  The recompiled game accesses memory directly; coherence comes
 // from the game's own cache maintenance instead (PicaGpu::CpuWroteRegion /
-// CpuWillRead), so marking is a no-op.
-void MemorySystem::RasterizerMarkRegionCached(PAddr, u32, bool) {}
+// CpuWillRead).  The marks are kept so CpuWroteRegion can skip the pages
+// the GPU holds nothing from.
+namespace {
+constexpr PAddr kVramStart = 0x18000000, kVramEnd = 0x18600000;
+constexpr PAddr kFcramStart = 0x20000000, kFcramEnd = 0x28000000;
+std::vector<uint8_t> g_vramCached((kVramEnd - kVramStart) >> CITRA_PAGE_BITS);
+std::vector<uint8_t> g_fcramCached((kFcramEnd - kFcramStart) >> CITRA_PAGE_BITS);
+uint8_t* CachedFlag(PAddr page) {
+    if (page >= kVramStart && page < kVramEnd) return &g_vramCached[(page - kVramStart) >> CITRA_PAGE_BITS];
+    if (page >= kFcramStart && page < kFcramEnd) return &g_fcramCached[(page - kFcramStart) >> CITRA_PAGE_BITS];
+    return nullptr;
+}
+}  // namespace
+
+void MemorySystem::RasterizerMarkRegionCached(PAddr start, u32 size, bool cached) {
+    if (size == 0) return;
+    const PAddr end = start + size;
+    for (PAddr page = start & ~(CITRA_PAGE_SIZE - 1); page < end; page += CITRA_PAGE_SIZE)
+        if (uint8_t* flag = CachedFlag(page)) *flag = cached ? 1 : 0;
+}
 
 }  // namespace Memory
+
+namespace albw_gpu {
+// Whether the GPU holds a copy of anything in this physical page (unknown
+// addresses count as yes).
+bool PhysicalPageCached(uint32_t paddr) {
+    const uint8_t* flag = Memory::CachedFlag(paddr & ~(Memory::CITRA_PAGE_SIZE - 1));
+    return flag == nullptr || *flag != 0;
+}
+}  // namespace albw_gpu
 
 // ---- Never-called emulator-core symbols ----------------------------------
 // Azahar's own GPU wrapper, renderer front-ends and Boost-serialization

@@ -21,6 +21,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
 
 namespace albw_gpu {
 
@@ -84,6 +85,12 @@ private:
     uint64_t mCommandLists = 0;
     uint64_t mBusyNs = 0;
     bool mForceBlack = false;
+    // CpuWroteRegion: each 4 KB page's contents at its last flush, so a flush
+    // of memory that didn't change doesn't throw the GPU's copies away (the
+    // game flushes far more than it writes; re-decoding its textures every
+    // frame made big rooms slow).
+    std::unordered_map<uint32_t, uint64_t> mPageHashes;
+    uint64_t mFlushChecked = 0, mFlushInvalidated = 0, mVBlanks = 0;
 };
 
 }  // namespace albw_gpu

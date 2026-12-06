@@ -35,13 +35,21 @@ public:
     size_t CameraCount() const { return mCameras.size(); }
 
 private:
-    void Scan(Oot3dNativeGame::NativeA32Memory& memory);
+    // Cameras are found by searching the heap: all at once on a scene change,
+    // and then again every two seconds a megabyte per frame (rooms and
+    // cutscenes add cameras), so no single frame pays for the whole search.
+    bool IsCamera(const uint8_t* p) const;
+    const uint8_t* Heap(Oot3dNativeGame::NativeA32Memory& memory);
+    void Search(const uint8_t* heap, uint32_t from, uint32_t to, std::vector<uint32_t>& out) const;
+    void ScanNow(Oot3dNativeGame::NativeA32Memory& memory);
+    void ScanStep(Oot3dNativeGame::NativeA32Memory& memory);
 
     float mAspect = 0, mApplied = 0;  // wanted; last written (to undo it)
     uint32_t mHeapSize = 0;
-    bool mActive = false;
-    uint32_t mFrames = 0, mScene = 0;
-    std::vector<uint32_t> mCameras;
+    bool mActive = false, mScanning = false;
+    uint32_t mFrames = 0, mScene = 0, mScanPos = 0;
+    int mLogs = 0;
+    std::vector<uint32_t> mCameras, mFound;
 };
 
 }  // namespace albw

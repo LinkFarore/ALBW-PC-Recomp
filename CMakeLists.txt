@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(albw_recomp VERSION 0.9.1 LANGUAGES C CXX)
+project(albw_recomp VERSION 0.9.2 LANGUAGES C CXX)
 
 # Where the in-game updater looks for new releases (owner/repository on GitHub).
 set(ALBW_UPDATE_REPO "LinkFarore/ALBW-PC-Recomp" CACHE STRING "GitHub repository the updater checks")

@@ -2,9 +2,11 @@
 #include "albw_gpu_pica.h"
 
 #include "common/archives.h"
+#include "common/hash.h"
 
 #include <boost/serialization/deque.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -13,6 +15,8 @@
 #include <sstream>
 
 namespace albw_gpu {
+
+bool PhysicalPageCached(uint32_t paddr);  // azahar_core_shim.cpp
 
 PhysicalMemory* g_physical = nullptr;
 
@@ -204,11 +208,52 @@ bool PicaGpu::TakePendingInterrupts(std::vector<uint8_t>* interrupts, std::strin
 }
 
 void PicaGpu::CpuWroteRegion(uint32_t address, uint32_t size) {
-    if (mRasterizer == nullptr) return;
-    const uint32_t physical = mPhysical.ToPhysical(address);
-    if (physical == 0) return;
+    if (mRasterizer == nullptr || size == 0) return;
     BusyTimer timer(mBusyNs);
-    mRasterizer->InvalidateRegion(physical, size);
+    static int debugLines = std::getenv("ALBW_FLUSH_STATS") ? 40 : 0;
+    if (debugLines > 0 && size >= 0x100000) {
+        --debugLines;
+        std::fprintf(stderr, "[gpu] flush %08x +%x\n", address, size);
+    }
+    // Only the pages whose contents changed since they were last flushed are
+    // invalidated, in runs of consecutive pages.
+    constexpr uint32_t kPage = 0x1000;
+    const uint64_t end64 = std::min<uint64_t>(uint64_t(address) + size + kPage - 1, 0x100000000ULL) & ~uint64_t(kPage - 1);
+    uint32_t runStart = 0, runPages = 0;
+    auto flushRun = [&] {
+        if (runPages == 0) return;
+        const uint32_t physical = mPhysical.ToPhysical(runStart);
+        if (physical != 0) mRasterizer->InvalidateRegion(physical, runPages * kPage);
+        mFlushInvalidated += uint64_t(runPages) * kPage;
+        runPages = 0;
+    };
+    for (uint64_t page = address & ~(kPage - 1); page < end64; page += kPage) {
+        const uint32_t vaddr = uint32_t(page);
+        bool changed = true;
+        const uint32_t paddr = mPhysical.ToPhysical(vaddr);
+        if (paddr != 0 && !PhysicalPageCached(paddr)) {
+            // The GPU holds nothing from this page: nothing to invalidate, and
+            // the stored hash is forgotten (a copy made later is made from
+            // what the page holds then).
+            mPageHashes.erase(vaddr);
+            flushRun();
+            continue;
+        }
+        if (const uint8_t* data = mGuest.GetReadPointer(vaddr, kPage)) {
+            const uint64_t hash = Common::ComputeHash64(data, kPage);
+            auto [it, inserted] = mPageHashes.try_emplace(vaddr, hash);
+            changed = inserted || it->second != hash;
+            it->second = hash;
+        }
+        mFlushChecked += kPage;
+        if (!changed) {
+            flushRun();
+            continue;
+        }
+        if (runPages == 0) runStart = vaddr;
+        ++runPages;
+    }
+    flushRun();
 }
 
 void PicaGpu::CpuWillRead(uint32_t address, uint32_t size) {
@@ -220,6 +265,12 @@ void PicaGpu::CpuWillRead(uint32_t address, uint32_t size) {
 }
 
 void PicaGpu::VBlank() {
+    static const uint64_t interval = std::getenv("ALBW_FLUSH_STATS") ? 60 : 1200;
+    if (++mVBlanks % interval == 0 && mFlushChecked > 0) {
+        std::fprintf(stderr, "[gpu] last %llu frames: %.1f MB flushed by the game, %.1f MB of it changed\n",
+                     (unsigned long long)interval, mFlushChecked / 1048576.0, mFlushInvalidated / 1048576.0);
+        mFlushChecked = mFlushInvalidated = 0;
+    }
     BusyTimer timer(mBusyNs);
     Present();
 }
@@ -243,6 +294,7 @@ std::vector<uint8_t> PicaGpu::CaptureState() {
 }
 
 bool PicaGpu::RestoreState(const std::vector<uint8_t>& state) {
+    mPageHashes.clear();
     try {
         std::istringstream stream(std::string(state.begin(), state.end()), std::ios::binary);
         iarchive ar(stream);

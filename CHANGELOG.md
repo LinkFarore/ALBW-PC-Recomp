@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.2
+
+- **Much faster in big rooms** (Hyrule Castle and the like): the game flushes its
+  whole memory to the GPU every frame, and the port used to throw away and re-decode
+  every texture each time. Now only memory that actually changed is refreshed.
+- Widescreen looks for the game's cameras a little at a time instead of all at once,
+  so there's no small hitch every second.
+
 ## 0.9.1
 
 - **Updates from inside the game:** it checks GitHub for a new release when it starts
