@@ -7,7 +7,7 @@
   <a href="https://github.com/LinkFarore/ALBW-PC-Recomp/releases"><img src="https://img.shields.io/github/downloads/LinkFarore/ALBW-PC-Recomp/total?color=ecc45c" alt="Downloads"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-6f42c1" alt="Windows 10/11 x64">
   <img src="https://img.shields.io/badge/graphics-Vulkan-ac162c" alt="Vulkan">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/LinkFarore/ALBW-PC-Recomp?color=lightgrey" alt="GPL-3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-lightgrey" alt="GPL-3.0"></a>
 </p>
 
 **ALBW PC Recomp** is a native PC version of *The Legend of Zelda: A Link Between
@@ -16,8 +16,10 @@ on PC. There's no emulator in the loop: the game itself runs as a Windows progra
 a Vulkan renderer, any resolution, controllers, and a layout redesigned for **one
 screen**.
 
-> **You need your own copy of the game.** This project contains no game code or assets.
-> On first start it prepares itself from your own decrypted dump of the USA cartridge.
+> **You need your own copy of the game.** This repository contains no game code or
+> assets, and the download is the program only: the game's graphics, sound, text and
+> models come from your own decrypted dump of the USA cartridge, which it reads on first
+> start.
 
 <p align="center">
   <img src="docs/images/after-field.png" alt="Playing on PC: widescreen, single-screen HUD" width="900">

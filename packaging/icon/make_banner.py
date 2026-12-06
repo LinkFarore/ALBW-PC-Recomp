@@ -1,37 +1,70 @@
 #!/usr/bin/env python3
-"""The README banner and GitHub social preview (original artwork, no game
-images): the icon beside the project's name.  python3 make_banner.py"""
+"""The README banner and the GitHub social preview (original artwork, no game
+images): the mark from logo.py with the project's name in Cinzel (SIL OFL,
+fonts/).  python3 make_banner.py (needs Pillow)."""
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+import logo
 
 HERE = Path(__file__).resolve().parent
-FONT = HERE.parents[1] / "runtime/third_party/fonts/Roboto-Medium.ttf"
+TITLE_FONT = HERE / "fonts/Cinzel-Bold.ttf"
+TEXT_FONT = HERE.parents[1] / "runtime/third_party/fonts/Roboto-Medium.ttf"
+
+INK = (246, 240, 226)
+GOLD = (244, 190, 52)
+DIM = (196, 190, 214)
 
 
-def banner(w: int, h: int, out: Path, subtitle: bool = True) -> None:
-    img = Image.new("RGB", (w, h))
+def background(w: int, h: int) -> Image.Image:
+    img = Image.new("RGBA", (w, h), (15, 12, 22, 255))
     d = ImageDraw.Draw(img)
-    for x in range(w):  # green to purple, dark
-        t = x / w
-        d.line([(x, 0), (x, h)], fill=(int(14 + 24 * t), int(34 - 14 * t), int(26 + 30 * t)))
+    for y in range(h):
+        t = y / h
+        d.line([(0, y), (w, y)], fill=(int(20 - 8 * t), int(16 - 6 * t), int(30 - 10 * t), 255))
     glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ImageDraw.Draw(glow).ellipse([w * 0.05, -h * 0.4, w * 0.6, h * 1.4], fill=(80, 190, 120, 40))
-    ImageDraw.Draw(glow).ellipse([w * 0.45, -h * 0.4, w * 1.05, h * 1.4], fill=(150, 90, 210, 40))
-    img = Image.alpha_composite(img.convert("RGBA"), glow.filter(ImageFilter.GaussianBlur(h // 4)))
-    icon = Image.open(HERE / "albw-512.png").convert("RGBA")
-    size = int(h * 0.62)
-    icon = icon.resize((size, size), Image.LANCZOS)
-    x0 = int(h * 0.22)
-    img.alpha_composite(icon, (x0, (h - size) // 2))
+    g = ImageDraw.Draw(glow)
+    g.ellipse([-w * 0.1, -h * 0.5, w * 0.45, h * 1.5], fill=(155, 77, 242, 55))
+    g.ellipse([w * 0.55, -h * 0.5, w * 1.1, h * 1.5], fill=(244, 190, 52, 35))
+    return Image.alpha_composite(img, glow.filter(ImageFilter.GaussianBlur(min(w, h) // 3)))
+
+
+def text_width(d: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont) -> int:
+    return int(d.textlength(text, font=font))
+
+
+def banner(w: int, h: int, out: Path) -> None:
+    """Wide: the mark on the left, the name and tagline beside it."""
+    img = background(w, h)
+    mark_size = int(h * 0.9)
+    mark = logo.draw(mark_size, width_fraction=0.92)
+    mx = int(h * 0.12)
+    img.alpha_composite(mark, (mx, (h - mark_size) // 2))
     d = ImageDraw.Draw(img)
-    title = ImageFont.truetype(str(FONT), int(h * 0.22))
-    small = ImageFont.truetype(str(FONT), int(h * 0.085))
-    tx = x0 + size + int(h * 0.14)
-    d.text((tx, h * (0.25 if subtitle else 0.36)), "ALBW PC Recomp", font=title, fill=(245, 238, 220))
-    if subtitle:
-        d.text((tx, h * 0.55), "A Link Between Worlds, recompiled for PC", font=small, fill=(236, 196, 92))
-        d.text((tx, h * 0.68), "One screen · any resolution · controllers · texture packs", font=small,
-               fill=(200, 205, 215))
+    title = ImageFont.truetype(str(TITLE_FONT), int(h * 0.2))
+    sub = ImageFont.truetype(str(TEXT_FONT), int(h * 0.075))
+    tx = mx + mark_size + int(h * 0.06)
+    d.text((tx, h * 0.25), "ALBW PC Recomp", font=title, fill=INK)
+    d.text((tx, h * 0.57), "A Link Between Worlds, recompiled for PC", font=sub, fill=GOLD)
+    d.text((tx, h * 0.70), "One screen · widescreen · any resolution · controllers · texture packs",
+           font=sub, fill=DIM)
+    img.convert("RGB").save(out)
+
+
+def social(w: int, h: int, out: Path) -> None:
+    """GitHub's link preview (1280x640): the mark above the name, centred."""
+    img = background(w, h)
+    mark_size = int(h * 0.62)
+    mark = logo.draw(mark_size, width_fraction=0.92)
+    img.alpha_composite(mark, ((w - mark_size) // 2, 0))
+    d = ImageDraw.Draw(img)
+    title = ImageFont.truetype(str(TITLE_FONT), int(h * 0.13))
+    sub = ImageFont.truetype(str(TEXT_FONT), int(h * 0.05))
+    for text, font, colour, y in (("ALBW PC Recomp", title, INK, 0.56),
+                                  ("A Link Between Worlds, recompiled for PC", sub, GOLD, 0.76),
+                                  ("One screen · widescreen · any resolution", sub, DIM, 0.85)):
+        d.text(((w - text_width(d, text, font)) / 2, h * y), text, font=font, fill=colour)
     img.convert("RGB").save(out)
 
 
@@ -39,4 +72,5 @@ if __name__ == "__main__":
     docs = HERE.parents[1] / "docs/images"
     docs.mkdir(parents=True, exist_ok=True)
     banner(1600, 400, docs / "banner.png")
-    banner(1280, 640, docs / "social-preview.png")  # GitHub: Settings > Social preview
+    social(1280, 640, docs / "social-preview.png")  # GitHub: Settings > Social preview
+    print("banner.png, social-preview.png")

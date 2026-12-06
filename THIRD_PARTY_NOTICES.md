@@ -78,6 +78,12 @@ Vendored in `runtime/third_party/imgui/` (core, SDL2 and Vulkan backends) with i
 Roboto Medium, Christian Robertson / Google, the copy distributed with Dear ImGui.
 The menu's font, embedded in the program. `runtime/third_party/fonts/LICENSE-Roboto.txt`.
 
+## Cinzel (SIL OFL 1.1)
+
+Cinzel Bold, Copyright 2020 The Cinzel Project Authors
+(https://github.com/NDISCOVER/Cinzel). The title lettering in the banner and social
+preview, drawn by `packaging/icon/make_banner.py`. `packaging/icon/fonts/OFL-Cinzel.txt`.
+
 ## lodepng (zlib) and dds-ktx (BSD-2-Clause)
 
 Built from Azahar's `externals/` with Azahar's `core/frontend/image_interface.cpp` to
