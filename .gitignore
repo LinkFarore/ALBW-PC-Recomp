@@ -1,0 +1,40 @@
+# Never commit anything derived from the game.
+*.cci
+*.3ds
+*.cia
+code.bin
+exheader.bin
+romfs.bin
+romfs/
+extract/
+generated/
+recomp-out/
+*.state
+*.sav
+saves/
+# Build output
+build*/
+__pycache__/
+*.o
+*.a
+*.so
+*.ppm
+data/
+save/
+*.wav
+dist*/
+# Release downloads (they go on the Releases page, not in the code)
+*.zip
+*.zip.0*
+Join the zip.bat
+states/
+# Made by the program next to it
+*-unstripped.exe
+selftest/
+albw.log
+selftest.log
+log/
+shaders/
+load/
+dump/
+albw-settings.json

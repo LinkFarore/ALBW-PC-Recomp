@@ -1,0 +1,11 @@
+name: Idea or request
+description: Something you'd like the port to do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: What it is and why it would make the game better on PC.
+    validations:
+      required: true

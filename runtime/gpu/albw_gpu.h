@@ -1,0 +1,155 @@
+// The 3DS GPU for the native port, built on Azahar's video_core.
+//
+// Implements the host's NativeA32CtrPicaBridge: GSP commands (command lists,
+// memory fills, display transfers, texture copies), GPU register writes and
+// framebuffer swaps go to Azahar's PICA core and rasterizer, exactly as in
+// Azahar's own VideoCore::GPU.  The header exposes no Azahar types.
+#pragma once
+
+#include "oot3d_native_a32_ctr_pica_bridge.h"
+#include "oot3d_native_a32_memory.h"
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace albw_gpu {
+
+struct GpuConfig {
+    uint32_t LinearHeapVirtual = 0;
+    size_t LinearHeapSize = 0;
+    uint32_t VramVirtual = 0;
+    size_t VramSize = 0;
+};
+
+struct Screen {
+    int Width = 0;   // 400 (top) or 320 (bottom)
+    int Height = 0;  // 240
+    std::vector<uint32_t> Rgba;  // row-major, R in the low byte
+};
+
+// Where a 3DS screen goes in the window, in window pixels (landscape).
+enum class Mask : uint8_t { None, Ellipse, RoundRect };
+
+struct ScreenRect {
+    float X = 0, Y = 0, W = 0, H = 0;  // W == 0: not drawn
+    float Opacity = 1.0f;
+    // The part of the 3DS screen shown, normalised (0..1, landscape).
+    float SrcX0 = 0, SrcY0 = 0, SrcX1 = 1, SrcY1 = 1;
+    // Shape of the quad: soft-edged ellipse or rounded rectangle (radius and
+    // edge softness in window pixels).
+    Mask Shape = Mask::None;
+    float Radius = 0, Softness = 1.5f;
+};
+
+// One quad in the window: a 3DS screen (or a crop of it), or a solid colour
+// (frames, shadows, dimming).
+struct ScreenQuad {
+    int Screen = 0;  // 0 top, 1 bottom, -1 solid colour
+    ScreenRect Rect;
+    uint32_t Color = 0xFF000000;  // solid quads: 0xAABBGGRR
+};
+
+struct ScreenLayout {
+    uint32_t Width = 0, Height = 0;  // filled in by the backend
+    ScreenRect Top, Bottom;
+    // Drawn after Top and Bottom, in order (single-screen composition).
+    std::vector<ScreenQuad> Extra;
+    // Optional look for the top screen (0 off .. 1): more contrast and colour
+    // and a soft vignette.  The game's own lighting is unchanged.
+    float Enhance = 0;
+};
+
+// A native window for a hardware backend.
+struct WindowHandle {
+    enum class Kind { X11, Wayland, Win32, Cocoa } kind = Kind::X11;
+    void* display = nullptr;  // X11 Display* / wl_display*
+    void* surface = nullptr;  // X11 Window / wl_surface* / HWND
+    uint32_t width = 0, height = 0;
+};
+
+struct VulkanOptions {
+    uint32_t ResolutionScale = 1;  // internal resolution, x native
+    uint32_t PhysicalDevice = 0;
+    bool Vsync = true;
+    bool LinearFilter = true;
+    bool Validation = false;
+    int TextureFilter = 0;  // see Gpu::LiveOptions
+    bool AsyncShaders = false;
+    // Texture packs: load/textures/00040000000EC300/ and (dumping)
+    // dump/textures/00040000000EC300/ under UserDir (ends with a separator).
+    std::string UserDir;
+    bool CustomTextures = false;
+    bool DumpTextures = false;  // only at start
+};
+
+class Gpu : public Oot3dNativeGame::NativeA32CtrPicaBridge {
+public:
+    // The display refreshed: show the current framebuffers in the window
+    // (hardware backends).  The host raises the vblank interrupts itself.
+    virtual void VBlank() = 0;
+    // Reads the screen currently shown (0 = top, 1 = bottom), as the
+    // software renderer presents it.
+    virtual bool ReadScreen(int screen, Screen* out) = 0;
+    virtual uint64_t CommandListsProcessed() const = 0;
+    // Savestates: the GPU's registers and pipeline state (memory, including
+    // VRAM, is saved with the process).
+    virtual std::vector<uint8_t> CaptureState() = 0;
+    virtual bool RestoreState(const std::vector<uint8_t>& state) = 0;
+    // Development: skip drawing (command lists still run, transfers and fills
+    // still happen) to get through long stretches quickly.  Software only.
+    virtual void SetRendering(bool enabled) { (void)enabled; }
+    // Window presentation (hardware backends; no-ops otherwise).
+    virtual void SetLayout(const ScreenLayout& layout) { (void)layout; }
+    // The window's picture as composed by the current layout (hardware
+    // backends; for tests).
+    virtual bool ReadWindow(Screen* out) { (void)out; return false; }
+    virtual void Resize(uint32_t width, uint32_t height) { (void)width; (void)height; }
+    // A small copy of the bottom screen (160x120) from a frame or two ago,
+    // read back without stalling: the HUD checks which pieces of the touch
+    // screen are showing.  Hardware backends; false when none is ready yet.
+    virtual bool ReadBottomThumbnail(Screen* out) { (void)out; return false; }
+    // Debugging: the PICA register file and lighting LUTs, raw, to a file.
+    virtual bool DumpPicaState(const std::string& path) { (void)path; return false; }
+    // Debugging (software backend): every triangle's vertices plus a hash of
+    // the register file, to a file; empty path stops.
+    virtual bool TraceTriangles(const std::string& path) { (void)path; return false; }
+    // Wall time spent executing GSP commands (rasterizing, blits), for profiling.
+    virtual uint64_t BusyNanoseconds() const = 0;
+
+    // ---- The menu (hardware backends) ----
+    // Settings that change while playing.  Resolution, texture filter and
+    // texture packs take effect on the next frame (cached textures are
+    // rebuilt); vsync recreates the swapchain.
+    struct LiveOptions {
+        uint32_t ResolutionScale = 3;
+        bool LinearFilter = true;
+        bool Vsync = true;
+        int TextureFilter = 0;  // Azahar's: 0 none, 1 Anime4K, 2 bicubic, 3 ScaleForce, 4 xBRZ, 5 MMPX
+        bool CustomTextures = false;
+    };
+    virtual void SetLiveOptions(const LiveOptions& options) { (void)options; }
+    // Draws Dear ImGui's current draw data (ImGui::GetDrawData()) over every
+    // presented frame.  The frontend owns the ImGui context and calls
+    // ImGui::Render() before each frame; the backend is done reading the draw
+    // data when Present returns.
+    virtual bool InitOverlay() { return false; }
+    // Presents the last frame again, with the overlay (the game is paused).
+    virtual void Redraw() {}
+};
+
+// Starts Azahar's log (userDir/log/albw_gpu_log.txt and the console) and
+// sets userDir as Azahar's user folder (texture packs).  Call once, first.
+void StartEmulatorLog(const std::string& userDir);
+
+// Software rasterizer (Azahar's RasterizerSoftware): bit-exact with the
+// reference harness, slow.  The Vulkan path comes later.
+std::unique_ptr<Gpu> CreateSoftwareGpu(Oot3dNativeGame::NativeA32Memory& memory,
+                                       const GpuConfig& config);
+
+// Azahar's RasterizerVulkan, presented to `window`.  Throws on failure.
+std::unique_ptr<Gpu> CreateVulkanGpu(Oot3dNativeGame::NativeA32Memory& memory, const GpuConfig& config,
+                                     const WindowHandle& window, const VulkanOptions& options);
+
+}  // namespace albw_gpu

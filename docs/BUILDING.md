@@ -1,0 +1,69 @@
+# Building ALBW PC Recomp
+
+You need your own decrypted dump of the game (USA) to build: the build recompiles its code.
+Nothing made from it may be committed or shared outside a release build.
+
+## How it works
+
+1. **Intake.** The game reads a decrypted `.3ds`/`.cci` on first run
+   (`runtime/albw/albw_rom.cpp`), extracts `code.bin` and the icon, and writes a
+   process manifest. No console keys are used or accepted. `tools/intake/intake.py`
+   does the same for development, and also unpacks the RomFS.
+2. **Recompiler** (`tools/recomp/`). It translates every ARM function in `code.bin`
+   (about 26,000) into C++ with whole-program control-flow recovery. The recompiler
+   comes from TriAevum (see below) and is driven by `config/albw-usa.json`.
+   - A small part of the game is left untranslated: 39 Thumb ranges of the C runtime.
+     They run on the port's own Thumb interpreter (`runtime/albw/albw_thumb.cpp`).
+3. **Runtime** (`runtime/`). It stands in for the 3DS:
+   - the process, memory and threads, system calls and OS services (filesystem,
+     graphics, input, DSP), from TriAevum with ALBW additions (`runtime/albw/`);
+   - the GPU: Azahar's PICA core with its Vulkan or software rasterizer
+     (`runtime/gpu/`), presented by the port's own compositor;
+   - audio: TriAevum's DSP HLE over Azahar's audio_core mixer code.
+4. **Presentation** (`runtime/albw/albw_layout.cpp`, `albw_main.cpp`). The window,
+   input, audio output and the single-screen layout. Design notes are in
+   `docs/single-screen-design.md`.
+
+## Tools for development
+
+- `albw-headless`: the game without a window, on the software rasterizer, with a
+  line protocol (`--control`: frames, input, memory, screenshots, savestates, WAV
+  recording) shared with the reference harness.
+- `tools/ref/`: a libretro frontend for Azahar used as the reference. It drives the
+  original game over the same protocol.
+- `tools/harness/`: Python client for both (`Ref`, `Native`, `Game`).
+- `runtime/albw/difftest_main.cpp`: differential tests of recompiled functions against
+  Unicorn (development only).
+
+## Building
+
+Linux (development):
+
+```
+python3 tools/prepare.py game.cci work         # extract + recompile into work/generated
+cmake -S . -B build -G Ninja -DALBW_GENERATED_DIR=work/generated \
+  -DAZAHAR_BUILD_DIR=/path/to/azahar/build -DALBW_AZAHAR_LIBRETRO=OFF \
+  -DALBW_ENABLE_VULKAN=ON -DALBW_BUILD_GAME=ON -DSDL2_DIR=/path/to/SDL2/lib/cmake/SDL2
+ninja -C build albw albw-headless
+```
+
+The GPU links Azahar's `video_core` from an Azahar build tree (commit 219d743a, built
+with `-DENABLE_VULKAN=ON -DENABLE_LTO=OFF`). Generated code builds at `-O0` by
+default; release builds use `-DALBW_GENERATED_OPT=-O2`.
+
+Windows builds are cross-compiled from Linux with clang and MinGW-w64
+(`cmake/mingw-w64-clang.cmake`). Azahar and SDL2 are built with the same toolchain;
+`patches/azahar-mingw-cross.patch` is needed for Azahar. For texture packs, also apply
+`patches/azahar-custom-textures-title.patch` and
+`patches/azahar-custom-textures-backport.patch` (all three to Azahar 219d743a, with
+`git apply`). Configure the port with `-DALBW_BUILD_GAME=ON -DALBW_SDL2_FROM_AZAHAR=ON` to
+use the static SDL2 from the Azahar build tree.
+
+
+## Releases
+
+`tools/package_release.sh BUILD_DIR` makes `dist/ALBW-PC-Recomp-vX.Y.Z-windows-x64.zip`
+(the stripped program, README, licences, the self-test launcher) and keeps the
+unstripped exe next to it: crash reports in `albw.log` give `albw.exe+0x...` offsets,
+which `llvm-symbolizer --obj=<unstripped exe> 0x140000000+offset` turns into function
+names.

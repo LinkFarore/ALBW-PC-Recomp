@@ -1,0 +1,18 @@
+#pragma once
+
+#include "albw_session.h"
+
+#include <functional>
+#include <istream>
+#include <string>
+
+namespace albw {
+
+// Extra commands a frontend adds: returns false for commands it doesn't know.
+// It prints its own "ok"/"err" reply.
+using ControlExtension = std::function<bool(const std::string& command, std::istream& args)>;
+
+// Runs the control protocol until "quit" or end of input.  Returns 0.
+int RunControlLoop(Session& session, const ControlExtension& extension = {});
+
+}  // namespace albw

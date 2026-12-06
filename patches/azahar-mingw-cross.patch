@@ -1,0 +1,28 @@
+diff --git a/src/common/file_util.cpp b/src/common/file_util.cpp
+index 3168a26..2637a12 100644
+--- a/src/common/file_util.cpp
++++ b/src/common/file_util.cpp
+@@ -45,7 +45,7 @@
+ #define fileno _fileno
+ typedef struct _stat64 file_stat_t;
+ #define fstat _fstat64
+-#elif defined(HAVE_LIBRETRO)
++#elif defined(HAVE_LIBRETRO) || defined(__MINGW32__)
+ typedef struct _stat64 file_stat_t;
+ #else
+ typedef struct stat file_stat_t;
+diff --git a/src/video_core/pica_types.h b/src/video_core/pica_types.h
+index dcb691a..b81b625 100644
+--- a/src/video_core/pica_types.h
++++ b/src/video_core/pica_types.h
+@@ -36,7 +36,9 @@ public:
+ 
+         Float<M, E> res;
+ 
+-#ifdef __FLT16_MANT_DIG__
++// ALBW: not on MinGW, where the _Float16 -> float conversion gives wrong
++// values at run time (light vectors came out near zero: flat, dark lighting).
++#if defined(__FLT16_MANT_DIG__) && !defined(__MINGW32__)
+         if constexpr (M == 10 && E == 5) {
+             res.value = std::bit_cast<_Float16>(static_cast<u16>(hex));
+             return res;

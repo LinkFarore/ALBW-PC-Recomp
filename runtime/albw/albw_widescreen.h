@@ -1,0 +1,47 @@
+// Widescreen: the game's 3D cameras see a 16:9 view.
+//
+// Every perspective camera in the game is an object whose vtable is
+// kPerspectiveCameraVtable; it keeps its aspect ratio (5:3 for the top
+// screen) at +0xAC and a "projection changed" flag at +0x04 (both set by the
+// game's SetPerspective, 0x0049840C, and the constructor, 0x00498564).  The
+// port finds those objects in the game's heap and changes 5:3 to 16:9, so
+// the projection (and the game's own culling) take in a wider view.  The
+// picture is still drawn into the 3DS's 400x240 buffer, a little squeezed,
+// and the presenter shows that buffer 16:9 (LayoutState::TopStretch), so the
+// scene comes out with the right proportions and more of it at the sides.
+// The 2D HUD drawn by the game into the same buffer is stretched by the same
+// 6.7%.
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+namespace Oot3dNativeGame {
+class NativeA32Memory;
+}
+
+namespace albw {
+
+class Widescreen {
+public:
+    // The aspect the cameras should have (0: leave them at 5:3).
+    void SetAspect(float aspect) { mAspect = aspect; }
+    // Once per frame.  `field`: the player is in the field (3D on the top
+    // screen); elsewhere the cameras go back to 5:3.  Returns whether the
+    // cameras are widened now (the presenter stretches the top screen then).
+    bool Frame(Oot3dNativeGame::NativeA32Memory& memory, bool field);
+    // The top screen's horizontal stretch for the presenter (1: none).
+    float Stretch() const;
+    size_t CameraCount() const { return mCameras.size(); }
+
+private:
+    void Scan(Oot3dNativeGame::NativeA32Memory& memory);
+
+    float mAspect = 0, mApplied = 0;  // wanted; last written (to undo it)
+    uint32_t mHeapSize = 0;
+    bool mActive = false;
+    uint32_t mFrames = 0, mScene = 0;
+    std::vector<uint32_t> mCameras;
+};
+
+}  // namespace albw

@@ -1,0 +1,229 @@
+{
+ "format": "oot3d_native_process_manifest_v1",
+ "primary_thread": {
+  "argument0": 0,
+  "initial_cpsr": 16,
+  "initial_fpscr": 62914576,
+  "priority": 48,
+  "stack_base_address": 268173312,
+  "stack_size": 262144,
+  "thread_pointer": 536354816,
+  "tls_base_address": 536354816,
+  "tls_size": 4096
+ },
+ "process": {
+  "bss_declared_size": 555588,
+  "bss_mapped_size": 557056,
+  "entrypoint": 1048576,
+  "heap": {
+   "base_address": 134217728,
+   "size": 134217728
+  },
+  "linear_heap": {
+   "base_address": 335544320,
+   "size": 67108864
+  },
+  "name": "CTRJack",
+  "page_size": 4096,
+  "resource_limit": {
+   "initial_values": [
+    0,
+    7274496,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "limit_values": [
+    24,
+    67108864,
+    32,
+    32,
+    32,
+    8,
+    8,
+    16,
+    2,
+    0
+   ]
+  },
+  "segments": [
+   {
+    "address": 1048576,
+    "declared_code_size": 5841180,
+    "executable": true,
+    "file_offset": 0,
+    "file_size": 5844992,
+    "mapped_size": 5844992,
+    "name": "text",
+    "writable": false
+   },
+   {
+    "address": 6893568,
+    "declared_code_size": 439800,
+    "executable": false,
+    "file_offset": 5844992,
+    "file_size": 442368,
+    "mapped_size": 442368,
+    "name": "rodata",
+    "writable": false
+   },
+   {
+    "address": 7335936,
+    "declared_code_size": 166384,
+    "executable": false,
+    "file_offset": 6287360,
+    "file_size": 167936,
+    "mapped_size": 724992,
+    "name": "data_bss",
+    "writable": true
+   }
+  ],
+  "system_regions": [
+   {
+    "address": 520093696,
+    "executable": false,
+    "initial_values": [],
+    "mapped_size": 6291456,
+    "name": "ctr_vram",
+    "writable": true
+   },
+   {
+    "address": 535822336,
+    "executable": false,
+    "initial_values": [],
+    "mapped_size": 524288,
+    "name": "ctr_dsp_ram",
+    "writable": true
+   },
+   {
+    "address": 536346624,
+    "executable": false,
+    "initial_values": [
+     {
+      "offset": 1,
+      "size": 1,
+      "value": 58
+     },
+     {
+      "offset": 3,
+      "size": 1,
+      "value": 2
+     },
+     {
+      "offset": 8,
+      "size": 8,
+      "value": 1127205576933378
+     },
+     {
+      "offset": 16,
+      "size": 4,
+      "value": 2
+     },
+     {
+      "offset": 20,
+      "size": 1,
+      "value": 1
+     },
+     {
+      "offset": 22,
+      "size": 1,
+      "value": 1
+     },
+     {
+      "offset": 24,
+      "size": 4,
+      "value": 62544
+     },
+     {
+      "offset": 48,
+      "size": 4,
+      "value": 0
+     },
+     {
+      "offset": 64,
+      "size": 4,
+      "value": 67108864
+     },
+     {
+      "offset": 68,
+      "size": 4,
+      "value": 46137344
+     },
+     {
+      "offset": 72,
+      "size": 4,
+      "value": 20971520
+     },
+     {
+      "offset": 98,
+      "size": 1,
+      "value": 58
+     },
+     {
+      "offset": 99,
+      "size": 1,
+      "value": 2
+     },
+     {
+      "offset": 100,
+      "size": 4,
+      "value": 2
+     },
+     {
+      "offset": 104,
+      "size": 4,
+      "value": 62544
+     }
+    ],
+    "mapped_size": 4096,
+    "name": "ctr_config_memory",
+    "writable": false
+   },
+   {
+    "address": 536350720,
+    "executable": false,
+    "initial_values": [
+     {
+      "offset": 4,
+      "size": 1,
+      "value": 1
+     },
+     {
+      "offset": 102,
+      "size": 1,
+      "value": 3
+     },
+     {
+      "offset": 103,
+      "size": 1,
+      "value": 2
+     },
+     {
+      "offset": 133,
+      "size": 1,
+      "value": 23
+     },
+     {
+      "offset": 134,
+      "size": 1,
+      "value": 1
+     }
+    ],
+    "mapped_size": 4096,
+    "name": "ctr_shared_page",
+    "writable": false
+   }
+  ]
+ },
+ "source_template": {
+  "code_bin_sha256": "f1fb7b5a601c89b8f7bd35b05c0ec5399e67af59ddd67ae0d36d91575ff7778f",
+  "code_bin_size": 6455296,
+  "layout_authority": "CTR ExHeader; page/BSS/stack/TLS semantics verified against Azahar NCCH loader",
+  "romfs_service_size": 704643072
+ }
+}

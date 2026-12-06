@@ -1,0 +1,53 @@
+name: Bug report
+description: Something doesn't work, looks wrong or crashes.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please **never attach your game dump or files made from it** (data/, code.bin, saves are fine).
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The menu's About page, or the release you downloaded.
+      placeholder: "0.9.0"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. Screenshots help a lot.
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where in the game?
+      placeholder: "Lorule Castle, after the third painting"
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics card and driver
+      placeholder: "NVIDIA RTX 4070 Ti, driver 580.88"
+    validations:
+      required: true
+  - type: dropdown
+    id: input
+    attributes:
+      label: Playing with
+      options: [Controller, Keyboard and mouse, Both]
+  - type: textarea
+    id: log
+    attributes:
+      label: albw.log
+      description: |
+        Drag in `albw.log` from the game's folder (and `log/albw_gpu_log.txt` for graphics problems). After a crash it says where the game crashed.
+    validations:
+      required: true
+  - type: textarea
+    id: selftest
+    attributes:
+      label: Self-test (optional)
+      description: If you can, run "Run self-test.bat" and attach `selftest/report.html` and `selftest/game.log`.

@@ -1,0 +1,153 @@
+// See albw_crashlog.h.
+#include "albw_crashlog.h"
+
+#include <csignal>
+#include <cstdarg>
+#include <exception>
+#include <cstdlib>
+#include <cstdio>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
+
+#include <thread>
+
+namespace albw {
+
+namespace {
+
+// CRT file descriptors: the original console (stderr) and the log file.
+int gConsoleFd = -1;
+int gLogFd = -1;
+
+void WriteBoth(const char* data, unsigned size) {
+    if (gConsoleFd >= 0) _write(gConsoleFd, data, size);
+    if (gLogFd >= 0) _write(gLogFd, data, size);
+}
+
+void Logf(const char* format, ...) {
+    char buffer[1024];
+    va_list args;
+    va_start(args, format);
+    const int n = vsnprintf(buffer, sizeof buffer, format, args);
+    va_end(args);
+    if (n > 0) WriteBoth(buffer, unsigned(n < int(sizeof buffer) ? n : int(sizeof buffer) - 1));
+}
+
+// Module name and offset for an address ("albw.exe+0x123abc").
+void Where(void* address, char* out, size_t size) {
+    HMODULE module = nullptr;
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           static_cast<LPCSTR>(address), &module) && module) {
+        char name[MAX_PATH] = {};
+        GetModuleFileNameA(module, name, MAX_PATH);
+        const char* base = name;
+        for (const char* p = name; *p; ++p)
+            if (*p == '\\' || *p == '/') base = p + 1;
+        snprintf(out, size, "%s+0x%llx", base,
+                 (unsigned long long)(static_cast<char*>(address) - reinterpret_cast<char*>(module)));
+    } else {
+        snprintf(out, size, "%p", address);
+    }
+}
+
+LONG WINAPI OnCrash(EXCEPTION_POINTERS* info) {
+    static volatile LONG once = 0;
+    if (InterlockedExchange(&once, 1)) return EXCEPTION_CONTINUE_SEARCH;
+    const auto* record = info->ExceptionRecord;
+    char where[MAX_PATH + 32];
+    Where(record->ExceptionAddress, where, sizeof where);
+    Logf("\n[crash] exception 0x%08lX at %s (thread %lu)\n", record->ExceptionCode, where, GetCurrentThreadId());
+    if (record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record->NumberParameters >= 2)
+        Logf("[crash] %s address 0x%llx\n", record->ExceptionInformation[0] == 1 ? "writing" : "reading",
+             (unsigned long long)record->ExceptionInformation[1]);
+    // Walk the faulting thread's stack (x64 unwind data, no symbols needed).
+    CONTEXT context = *info->ContextRecord;
+    for (int frame = 0; frame < 48; ++frame) {
+        DWORD64 imageBase = 0;
+        PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &imageBase, nullptr);
+        Where(reinterpret_cast<void*>(context.Rip), where, sizeof where);
+        Logf("[crash]   #%02d %s\n", frame, where);
+        if (!function) {
+            // A leaf function: the return address is on top of the stack.
+            if (!context.Rsp) break;
+            context.Rip = *reinterpret_cast<DWORD64*>(context.Rsp);
+            context.Rsp += 8;
+        } else {
+            void* handlerData = nullptr;
+            DWORD64 establisher = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, context.Rip, function, &context, &handlerData,
+                             &establisher, nullptr);
+        }
+        if (!context.Rip) break;
+    }
+    if (gLogFd >= 0) _commit(gLogFd);
+    if (!std::getenv("ALBW_NO_CRASH_DIALOG"))
+        MessageBoxA(nullptr,
+                "A Link Between Worlds crashed.\n\nalbw.log, next to albw.exe, says where. "
+                "Please send it along with what you were doing.",
+                "A Link Between Worlds", MB_OK | MB_ICONERROR);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+}  // namespace
+
+void StartLogFile(const std::filesystem::path& path) {
+    gLogFd = _wopen(path.wstring().c_str(), _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, _S_IREAD | _S_IWRITE);
+    if (gLogFd < 0) return;
+    std::fflush(stdout);
+    std::fflush(stderr);
+    gConsoleFd = _dup(_fileno(stderr));  // where stderr went: the console
+    // stdout and stderr into a pipe; a thread copies it to the console and the file.
+    int fds[2];
+    if (_pipe(fds, 1 << 16, _O_BINARY) != 0) return;
+    _dup2(fds[1], _fileno(stderr));
+    _dup2(fds[1], _fileno(stdout));
+    _close(fds[1]);
+    setvbuf(stderr, nullptr, _IONBF, 0);
+    setvbuf(stdout, nullptr, _IOLBF, 4096);
+    std::thread([readFd = fds[0]] {
+        char buffer[4096];
+        int n = 0;
+        while ((n = _read(readFd, buffer, sizeof buffer)) > 0) WriteBoth(buffer, unsigned(n));
+    }).detach();
+}
+
+// abort() and std::terminate don't raise an exception: report them too.
+void OnAbort(int) {
+    Logf("\n[crash] the game aborted (abort or an unhandled C++ exception)\n");
+    void* frames[48];
+    const USHORT n = RtlCaptureStackBackTrace(1, 48, frames, nullptr);
+    for (USHORT i = 0; i < n; ++i) {
+        char where[MAX_PATH + 32];
+        Where(frames[i], where, sizeof where);
+        Logf("[crash]   #%02u %s\n", unsigned(i), where);
+    }
+    if (gLogFd >= 0) _commit(gLogFd);
+    _exit(3);
+}
+
+void InstallCrashHandler() {
+    if (gConsoleFd < 0) gConsoleFd = _fileno(stderr);
+    SetUnhandledExceptionFilter(OnCrash);
+    std::signal(SIGABRT, OnAbort);
+    std::set_terminate([] { OnAbort(0); });
+    // A normal exit leaves a line too, so an unexpected close can be told
+    // from a crash.
+    std::atexit([] { Logf("[exit] the game closed normally\n"); });
+}
+
+}  // namespace albw
+
+#else
+
+namespace albw {
+void StartLogFile(const std::filesystem::path&) {}
+void InstallCrashHandler() {}
+}  // namespace albw
+
+#endif

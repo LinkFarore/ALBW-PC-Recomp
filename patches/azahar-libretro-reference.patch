@@ -1,0 +1,37 @@
+diff --git a/src/citra_libretro/citra_libretro.cpp b/src/citra_libretro/citra_libretro.cpp
+index 8a65f9d..99e0fe2 100644
+--- a/src/citra_libretro/citra_libretro.cpp
++++ b/src/citra_libretro/citra_libretro.cpp
+@@ -750,3 +750,32 @@ size_t retro_get_memory_size(unsigned id) {
+ void retro_cheat_reset() {}
+ 
+ void retro_cheat_set(unsigned index, bool enabled, const char* code) {}
++
++// ---- ALBW port reference-harness hooks (development only, not shipped) ----
++// Direct guest memory and CPU access for the control protocol in tools/ref.
++extern "C" {
++__attribute__((visibility("default"))) int albwref_read(uint32_t vaddr, void* dst, uint32_t len) {
++    auto& sys = Core::System::GetInstance();
++    if (!sys.IsPoweredOn()) return -1;
++    auto proc = sys.Kernel().GetCurrentProcess();
++    if (!proc) return -2;
++    sys.Memory().ReadBlock(*proc, vaddr, dst, len);
++    return 0;
++}
++__attribute__((visibility("default"))) int albwref_write(uint32_t vaddr, const void* src, uint32_t len) {
++    auto& sys = Core::System::GetInstance();
++    if (!sys.IsPoweredOn()) return -1;
++    auto proc = sys.Kernel().GetCurrentProcess();
++    if (!proc) return -2;
++    sys.Memory().WriteBlock(*proc, vaddr, src, len);
++    return 0;
++}
++__attribute__((visibility("default"))) int albwref_regs(uint32_t* out16) {
++    auto& sys = Core::System::GetInstance();
++    if (!sys.IsPoweredOn()) return -1;
++    auto& cpu = sys.GetCore(0);
++    for (int i = 0; i < 15; i++) out16[i] = cpu.GetReg(i);
++    out16[15] = cpu.GetPC();
++    return 0;
++}
++}

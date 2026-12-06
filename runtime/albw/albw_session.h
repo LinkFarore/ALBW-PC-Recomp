@@ -1,0 +1,101 @@
+// One running instance of the game: the CTR host, the recompiled process and
+// a GPU backend, stepped one display refresh at a time.  Shared by the
+// windowed game and the headless test runner.
+#pragma once
+
+#include "albw_romfs_patch.h"
+
+#include "albw_gpu.h"
+#include "oot3d_native_a32_dsp_hle.h"
+#include "oot3d_native_a32_ctr_host.h"
+#include "oot3d_native_a32_process.h"
+#include "oot3d_native_a32_process_image.h"
+
+#include <cstdio>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace albw {
+
+using GpuFactory = std::function<std::unique_ptr<albw_gpu::Gpu>(Oot3dNativeGame::NativeA32Memory&,
+                                                                 const albw_gpu::GpuConfig&)>;
+
+struct SessionOptions {
+    std::string ManifestPath;
+    std::string CodePath;
+    std::string SaveDir = "albw_savedata";
+    bool TraceSvcs = false;
+    // Move the top-screen hearts to the top-left (single-screen HUD).
+    bool HudLayoutPatch = false;
+    // Reword the few messages that send the player to the Touch Screen.
+    bool TextPatch = true;
+    // The software keyboard (renaming a file); unset: the game's suggestion.
+    std::function<Oot3dNativeGame::NativeA32CtrHostConfig::AlbwKeyboardResult(
+        const Oot3dNativeGame::NativeA32CtrHostConfig::AlbwKeyboardRequest&)>
+        Keyboard;
+};
+
+class Session {
+public:
+    // Throws std::runtime_error when the game image can't be loaded.
+    Session(const SessionOptions& options, const GpuFactory& makeGpu);
+    ~Session();
+
+    bool Alive() const;
+    // One display refresh (1/60 s of guest time): sleepers woken on the way,
+    // DSP audio frames and HID samples delivered, then vblank.
+    bool Frame();
+
+    // Screens as 400x480 RGB (top above bottom, bottom centred), the reference
+    // harness's layout.
+    std::vector<uint8_t> Screens400x480();
+    bool WriteScreensPpm(const std::string& path);
+
+    // Savestates (development; one file, zstd-compressed CBOR).  Taken
+    // between refreshes.  Returns an empty string or an error.
+    std::string SaveState(const std::string& path);
+    std::string LoadState(const std::string& path);
+
+    void PrintThreads(FILE* out);
+    void Report(FILE* out, double seconds);
+    void WriteSvcTrace(const std::string& path);
+
+    // Audio mixed by the DSP during the frames run since the last call:
+    // interleaved stereo int16 at AudioSampleRate.
+    static constexpr uint32_t AudioSampleRate = Oot3dNativeGame::NativeA32DspHle::NativeSampleRate;
+    std::vector<int16_t> TakeAudio() { return std::exchange(mAudio, {}); }
+    // Mixing can be switched off when nobody listens (tests); the game still
+    // gets its DSP frame interrupts.
+    void SetAudioEnabled(bool enabled) { mAudioEnabled = enabled; }
+
+    Oot3dNativeGame::NativeA32HidState& Input() { return mInput; }
+    Oot3dNativeGame::NativeA32Process& Process() { return *mProcess; }
+    Oot3dNativeGame::NativeA32CtrHostServices& Host() { return *mHost; }
+    albw_gpu::Gpu& Gpu() { return *mGpu; }
+    uint64_t Frames() const { return mFrames; }
+    const std::string& Error() const { return mResult.Error; }
+
+private:
+    Oot3dNativeGame::NativeA32ProcessRunResult RunUntilWait();
+
+    std::optional<Oot3dNativeGame::NativeA32ProcessImageManifest> mManifest;
+    std::unique_ptr<Oot3dNativeGame::NativeA32CtrHostServices> mHost;
+    std::unique_ptr<Oot3dNativeGame::NativeA32Process> mProcess;
+    std::unique_ptr<albw_gpu::Gpu> mGpu;
+    std::unique_ptr<Oot3dNativeGame::NativeA32DspHle> mDsp;
+    std::vector<int16_t> mAudio;
+    bool mAudioEnabled = true;
+    Oot3dNativeGame::NativeA32ProcessRunResult mResult;
+    Oot3dNativeGame::NativeA32HidState mInput;
+    uint64_t mRemainder = 0;
+    uint64_t mFrames = 0;
+};
+
+// Button names used by the control protocol and config files.
+uint32_t ButtonBit(const std::string& name);
+
+}  // namespace albw

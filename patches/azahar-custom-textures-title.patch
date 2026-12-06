@@ -1,0 +1,67 @@
+diff --git a/src/video_core/custom_textures/custom_tex_manager.cpp b/src/video_core/custom_textures/custom_tex_manager.cpp
+index 93a4ecff3..1a17d8184 100644
+--- a/src/video_core/custom_textures/custom_tex_manager.cpp
++++ b/src/video_core/custom_textures/custom_tex_manager.cpp
+@@ -60,6 +60,11 @@ CustomTexManager::CustomTexManager(Core::System& system_)
+ 
+ CustomTexManager::~CustomTexManager() = default;
+ 
++u64 CustomTexManager::ProgramId() const {
++    return program_id_override ? program_id_override
++                               : system.Kernel().GetCurrentProcess()->codeset->program_id;
++}
++
+ void CustomTexManager::TickFrame() {
+     MICROPROFILE_SCOPE(CustomTexManager_TickFrame);
+     if (!textures_loaded) {
+@@ -93,7 +98,7 @@ void CustomTexManager::FindCustomTextures() {
+         CreateWorkers();
+     }
+ 
+-    const u64 title_id = system.Kernel().GetCurrentProcess()->codeset->program_id;
++    const u64 title_id = ProgramId();
+     const auto textures = GetTextures(title_id);
+     if (!ReadConfig(title_id)) {
+         use_new_hash = false;
+@@ -240,7 +245,7 @@ void CustomTexManager::PreloadTextures(const std::atomic_bool& stop_run,
+ 
+ void CustomTexManager::DumpTexture(const SurfaceParams& params, u32 level, std::span<u8> data,
+                                    u64 data_hash) {
+-    const u64 program_id = system.Kernel().GetCurrentProcess()->codeset->program_id;
++    const u64 program_id = ProgramId();
+     const u32 data_size = static_cast<u32>(data.size());
+     const u32 width = params.width;
+     const u32 height = params.height;
+diff --git a/src/video_core/custom_textures/custom_tex_manager.h b/src/video_core/custom_textures/custom_tex_manager.h
+index ba8a6b5dd..0bd444602 100644
+--- a/src/video_core/custom_textures/custom_tex_manager.h
++++ b/src/video_core/custom_textures/custom_tex_manager.h
+@@ -40,6 +40,11 @@ public:
+     /// Searches the load directory assigned to program_id for any custom textures and loads them
+     void FindCustomTextures();
+ 
++    /// The title whose folders are used, for hosts without a kernel process (0: the current process's)
++    void SetProgramId(u64 id) {
++        program_id_override = id;
++    }
++
+     /// Reads the pack configuration file
+     bool ReadConfig(u64 title_id, bool options_only = false);
+ 
+@@ -80,6 +85,8 @@ private:
+     void CreateWorkers();
+ 
+ private:
++    u64 ProgramId() const;
++
+     Core::System& system;
+     Frontend::ImageInterface& image_interface;
+     std::unordered_set<u64> dumped_textures;
+@@ -93,6 +100,7 @@ private:
+     bool skip_mipmap{false};
+     bool flip_png_files{true};
+     bool use_new_hash{true};
++    u64 program_id_override = 0;
+ };
+ 
+ } // namespace VideoCore
