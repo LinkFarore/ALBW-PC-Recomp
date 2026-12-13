@@ -96,6 +96,8 @@ Settings LoadSettings(const std::filesystem::path& path) {
         Get(b, "pause_in_menu", s.PauseInMenu);
         Get(b, "full_play_coins", s.FullPlayCoins);
         Get(b, "check_for_updates", s.CheckForUpdates);
+        Get(b, "language", s.Language);
+        if (s.Language != "fr" && s.Language != "es") s.Language = "en";
         Get(b, "show_fps", s.ShowFps);
     }
     if (auto in = j.value("controls", Json::object()); in.is_object()) {
@@ -135,7 +137,7 @@ bool SaveSettings(const Settings& s, const std::filesystem::path& path) {
     j["texture_packs"] = {{"enabled", s.CustomTextures}, {"dump", s.DumpTextures}};
     j["audio"] = {{"volume", s.Volume}, {"mute", s.Mute}};
     j["behaviour"] = {{"pause_in_menu", s.PauseInMenu}, {"show_fps", s.ShowFps}, {"full_play_coins", s.FullPlayCoins},
-                         {"check_for_updates", s.CheckForUpdates}};
+                         {"check_for_updates", s.CheckForUpdates}, {"language", s.Language}};
     Json controls = Json::object();
     for (int i = 0; i < kActionCount; ++i)
         controls[ActionId(static_cast<Action>(i))] = {{"keys", s.Input[i].Keys}, {"pad", s.Input[i].Pad}};

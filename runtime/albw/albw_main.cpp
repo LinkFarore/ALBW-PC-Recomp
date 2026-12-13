@@ -23,6 +23,7 @@
 //   Menu Esc / Guide / Back+Start, F1 cycle layout, F2 enhanced look, F11 fullscreen,
 //   F5 / F8 quick save / load state
 #include "albw_control.h"
+#include "albw_utf8.h"
 #include "albw_crashlog.h"
 #include "albw_update.h"
 #include "albw_selftest.h"
@@ -48,8 +49,14 @@
 #include <cstdio>
 #include <cctype>
 #include <cstring>
+#include <algorithm>
+#include <ctime>
 #include <filesystem>
+#include <fstream>
+#include <map>
 #include <memory>
+#include <sstream>
+#include <vector>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -60,6 +67,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <shellapi.h>  // CommandLineToArgvW
 #endif
 
 #ifndef ALBW_VERSION
@@ -69,6 +77,50 @@
 namespace {
 
 namespace fs = std::filesystem;
+
+// The game writes over every save file, without a word, when it finds one
+// missing or damaged: on a PC that's an import without SaveCommon.bin, or a
+// bad copy. So each start whose save folder differs from the last backup
+// copies it to save-backups/<date-time>/ (the newest 10 are kept; they're a
+// few KB each). Returns the new backup's folder, or an empty path.
+fs::path BackUpSaves(const fs::path& saveDir) {
+    std::error_code ec;
+    if (!fs::is_directory(saveDir, ec) || fs::is_empty(saveDir, ec)) return {};
+    auto readAll = [](const fs::path& dir) {
+        std::map<std::string, std::string> files;
+        std::error_code e;
+        for (const auto& entry : fs::directory_iterator(dir, e)) {
+            if (!entry.is_regular_file(e)) continue;
+            std::ifstream in(entry.path(), std::ios::binary);
+            std::ostringstream data;
+            data << in.rdbuf();
+            files[entry.path().filename().string()] = data.str();
+        }
+        return files;
+    };
+    const auto files = readAll(saveDir);
+    if (files.empty()) return {};
+    const fs::path root = saveDir.parent_path() / "save-backups";
+    std::vector<fs::path> backups;
+    for (const auto& entry : fs::directory_iterator(root, ec))
+        if (entry.is_directory(ec)) backups.push_back(entry.path());
+    std::sort(backups.begin(), backups.end());
+    if (!backups.empty() && readAll(backups.back()) == files) return {};
+    char stamp[32];
+    const std::time_t now = std::time(nullptr);
+    std::strftime(stamp, sizeof stamp, "%Y-%m-%d_%H-%M-%S", std::localtime(&now));
+    const fs::path backup = root / stamp;
+    fs::create_directories(backup, ec);
+    if (ec) return {};
+    for (const auto& [name, data] : files)
+        std::ofstream(backup / name, std::ios::binary).write(data.data(), static_cast<std::streamsize>(data.size()));
+    backups.push_back(backup);
+    while (backups.size() > 10) {
+        fs::remove_all(backups.front(), ec);
+        backups.erase(backups.begin());
+    }
+    return backup;
+}
 using albw::Action;
 
 albw_gpu::WindowHandle HandleFor(SDL_Window* window) {
@@ -144,6 +196,27 @@ std::string LayoutTitle(albw::LayoutKind k) {
 
 int main(int argc, char** argv) {
     SDL_SetMainReady();
+#ifdef _WIN32
+    // Windows hands main() its arguments in the ANSI code page, which loses
+    // letters outside it (a dump or save folder named in Cyrillic, Polish,
+    // Japanese ...). Take them from the wide command line as UTF-8 instead.
+    std::vector<std::string> utf8Args;
+    std::vector<char*> utf8Argv;
+    {
+        int count = 0;
+        if (LPWSTR* wide = CommandLineToArgvW(GetCommandLineW(), &count)) {
+            for (int i = 0; i < count; ++i) {
+                const auto u8 = fs::path(wide[i]).u8string();
+                utf8Args.emplace_back(u8.begin(), u8.end());
+            }
+            LocalFree(wide);
+            for (auto& arg : utf8Args) utf8Argv.push_back(arg.data());
+            utf8Argv.push_back(nullptr);
+            argc = count;
+            argv = utf8Argv.data();
+        }
+    }
+#endif
     // Paths are relative to the executable's folder, so double-clicking works.
     fs::path baseDir = fs::current_path();
     if (char* base = SDL_GetBasePath()) {
@@ -168,10 +241,10 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
-        if (a == "--data") dataDir = next();
+        if (a == "--data") dataDir = albw::Utf8Path(next());
         else if (a == "--save") options.SaveDir = next();
-        else if (a == "--rom") romPath = next();
-        else if (a.size() > 4 && a[0] != '-') romPath = a;  // a dump dropped onto the program
+        else if (a == "--rom") romPath = albw::Utf8Path(next());
+        else if (a.size() > 4 && a[0] != '-') romPath = albw::Utf8Path(a);  // a dump dropped onto the program
         else if (a == "--scale") run.ResolutionScale = std::max(1, std::stoi(next())), run.AutoResolution = false;
         else if (a == "--layout") run.Layout = LayoutFromArg(next());
         else if (a == "--fullscreen") run.Fullscreen = true;
@@ -186,6 +259,7 @@ int main(int argc, char** argv) {
         else if (a == "--vsync") run.Vsync = true;
         else if (a == "--original-hud") originalHud = true;
         else if (a == "--original-text") options.TextPatch = false;
+        else if (a == "--language") run.Language = next();
         else if (a == "--enhance") run.Enhance = true;
     }
 #ifdef _WIN32
@@ -209,23 +283,54 @@ int main(int argc, char** argv) {
     albw_gpu::StartEmulatorLog(userDir);
 
     options.HudLayoutPatch = !originalHud;
+    // The USA version has English, French and Spanish; the game picks one from
+    // the 3DS system language.
+    options.Language = settings.Language == "fr"   ? albw::GameLanguage::French
+                       : settings.Language == "es" ? albw::GameLanguage::Spanish
+                                                   : albw::GameLanguage::English;
     // Play Coins (Hint Ghosts): the 3DS counts steps; here they're kept full.
     if (settings.FullPlayCoins) {
         const fs::path dir = fs::path(options.SaveDir).parent_path() / "extdata_f000000b";
         std::error_code ec;
         fs::create_directories(dir, ec);
         uint8_t coins[20] = {0x00, 0x4F, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xDE, 0x07, 12, 29};
-        if (FILE* f = std::fopen((dir / "gamecoin.dat").string().c_str(), "rb")) {
+        if (FILE* f = albw::OpenFile((dir / "gamecoin.dat").string(), "rb")) {
             std::fread(coins, 1, sizeof coins, f);
             std::fclose(f);
         }
         if ((coins[4] | coins[5] << 8) < 300) {
             coins[4] = 300 & 0xFF;
             coins[5] = 300 >> 8;
-            if (FILE* f = std::fopen((dir / "gamecoin.dat").string().c_str(), "wb")) {
+            if (FILE* f = albw::OpenFile((dir / "gamecoin.dat").string(), "wb")) {
                 std::fwrite(coins, 1, sizeof coins, f);
                 std::fclose(f);
             }
+        }
+    }
+    if (!control) {
+        const fs::path saveDir = albw::Utf8Path(options.SaveDir);
+        const fs::path backup = BackUpSaves(saveDir);
+        if (!backup.empty()) std::fprintf(stderr, "saves backed up to %s\n", backup.string().c_str());
+        // Saves brought from a 3DS without SaveCommon.bin: the game would start
+        // fresh and write over them.
+        std::error_code ec;
+        bool slots = false;
+        for (const char* name : {"Save_0.bin", "Save_1.bin", "Save_2.bin"}) slots |= fs::exists(saveDir / name, ec);
+        if (slots && !fs::exists(saveDir / "SaveCommon.bin", ec)) {
+            const std::string text =
+                "Your save folder has save files but no SaveCommon.bin.\n\n"
+                "The game needs all four files from your 3DS: Save_0.bin, Save_1.bin, Save_2.bin and "
+                "SaveCommon.bin. Without SaveCommon.bin it starts fresh and writes over the others.\n\n"
+                "A copy of your files is in the save-backups folder.";
+            const SDL_MessageBoxButtonData buttons[] = {
+                {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Quit"},
+                {0, 1, "Start fresh"},
+            };
+            const SDL_MessageBoxData box{SDL_MESSAGEBOX_WARNING, nullptr, "A Link Between Worlds", text.c_str(),
+                                         2, buttons, nullptr};
+            int choice = 0;
+            std::fprintf(stderr, "%s\n", text.c_str());
+            if (SDL_ShowMessageBox(&box, &choice) != 0 || choice != 1) return 0;
         }
     }
     options.ManifestPath = (dataDir / "process_manifest.json").string();
@@ -233,7 +338,12 @@ int main(int argc, char** argv) {
 
     // First run: prepare the game data from the player's own dump (a .3ds or
     // .cci next to the program, or one given on the command line).
-    if (!fs::exists(options.ManifestPath) || !romPath.empty()) {
+    // Again when the data is unusable: code.bin gone, or the dump it reads from
+    // moved, deleted or changed (the folder was moved after the first run).
+    std::string previousDump;
+    const std::string dataProblem = albw::CheckGameData(dataDir, &previousDump);
+    if (!dataProblem.empty()) std::fprintf(stderr, "game data: %s\n", dataProblem.c_str());
+    if (!dataProblem.empty() || !romPath.empty()) {
         if (romPath.empty()) {
             // The program's folder first, then the folder above it.
             for (const auto& dir : {baseDir, baseDir.parent_path()}) {
@@ -253,9 +363,13 @@ int main(int argc, char** argv) {
         if (romPath.empty()) {
             error = "Put your decrypted dump of A Link Between Worlds (USA, a .3ds or .cci file) in\n" +
                     baseDir.string() + "\nand start the game again.";
+            if (!previousDump.empty())
+                error += "\n\nThe game reads its files from the dump while you play, and it isn't at\n" + previousDump +
+                         "\nany more. Keep the dump next to the program.";
         } else {
             std::fprintf(stderr, "preparing game data from %s\n", romPath.string().c_str());
             error = albw::PrepareGameData(romPath, baseDir / "albw-usa.process.json", dataDir);
+            if (!error.empty()) error = "Couldn't use " + romPath.filename().string() + ": " + error;
         }
         if (!error.empty()) {
             std::fprintf(stderr, "%s\n", error.c_str());
@@ -583,7 +697,7 @@ int main(int argc, char** argv) {
                 if (auto t = albw::WindowToTouch(albw::ComputeLayout(layout, drawW, drawH), fx, fy)) mouse = *t;
             }
             const bool whole = albw::WholeTouchScreenShown(albw::ComputeLayout(layout, drawW, drawH));
-            const auto touch = touchInput.Update(held, rx, ry, mouse, ui.Mode, layout, whole);
+            const auto touch = touchInput.Update(held, rx, ry, mouse, ui.Mode, ui.Context != albw::UiContext::Unknown, layout, whole);
             in.TouchPressed = touch.has_value();
             if (touch) {
                 in.TouchX = static_cast<uint16_t>(touch->first);
@@ -772,20 +886,22 @@ int main(int argc, char** argv) {
                     return true;
                 }
                 if (cmd == "wshot") {
-                    std::string path;
-                    args >> path;
+                    const std::string path = albw::ReadPath(args);
                     albw_gpu::Screen shot;
                     if (!game.Gpu().ReadWindow(&shot)) {
                         std::printf("err no window picture\n");
                         return true;
                     }
-                    if (FILE* f = std::fopen(path.c_str(), "wb")) {
+                    if (FILE* f = albw::OpenFile(path, "wb")) {
                         std::fprintf(f, "P6\n%d %d\n255\n", shot.Width, shot.Height);
                         for (uint32_t c : shot.Rgba) {
                             const uint8_t rgb[3] = {uint8_t(c), uint8_t(c >> 8), uint8_t(c >> 16)};
                             std::fwrite(rgb, 1, 3, f);
                         }
                         std::fclose(f);
+                    } else {
+                        std::printf("err can't write %s\n", path.c_str());
+                        return true;
                     }
                     std::printf("ok %d %d\n", shot.Width, shot.Height);
                     return true;

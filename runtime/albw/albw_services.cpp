@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstdio>
+#include <ctime>
 #include <optional>
 #include <set>
 #include <vector>
@@ -170,6 +171,23 @@ std::optional<NativeA32HostResult> NativeA32CtrHostServices::HandleAlbwIpc(
                     memory.Read32(commandBuffer + 20U, &dirs);
                     memory.Read32(commandBuffer + 24U, &files);
                     memory.Read32(commandBuffer + 36U, &duplicate);
+                    // The game formats when it finds its saves missing or damaged
+                    // (on a PC: an import without SaveCommon.bin, say). Keep the
+                    // old files instead of deleting them.
+                    if (std::filesystem::is_directory(dir, ec) && !std::filesystem::is_empty(dir, ec)) {
+                        char stamp[32];
+                        const std::time_t now = std::time(nullptr);
+                        std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", std::localtime(&now));
+                        auto backup = dir;
+                        backup += std::string("-backup-") + stamp;
+                        std::filesystem::rename(dir, backup, ec);
+                        if (ec) {
+                            std::filesystem::copy(dir, backup, std::filesystem::copy_options::recursive, ec);
+                            if (!ec) std::filesystem::remove_all(dir, ec);
+                        }
+                        std::fprintf(stderr, "[fs] the game reset its save data; the old files are in %s\n",
+                                     backup.filename().string().c_str());
+                    }
                     std::filesystem::remove_all(dir, ec);
                     std::filesystem::create_directories(dir, ec);
                     const uint32_t info[4] = {blocks * 512U, dirs, files, duplicate & 0xFFU};

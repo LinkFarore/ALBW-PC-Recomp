@@ -83,12 +83,15 @@ screen**.
    into the same folder (or the folder above it).
 3. **Start `albw.exe`.** The first start takes a few seconds to prepare the game from
    your dump; the dump stays where it is and is read in place.
-4. *(Optional)* **Bring your saves**: put `Save_0.bin`, `Save_1.bin`, `Save_2.bin` and
+4. *(Optional)* **Bring your saves**: put all four of `Save_0.bin`, `Save_1.bin`, `Save_2.bin` and
    `SaveCommon.bin` from your 3DS (backed up with Checkpoint or JKSM) in the `save`
-   folder.
+   folder. Without `SaveCommon.bin` the game starts fresh. Each start keeps a copy of
+   the `save` folder in `save-backups`.
 
 **Requirements:** Windows 10 or 11 (64-bit) and a graphics card with Vulkan 1.1 (most
-cards from 2016 on). Only the **USA** version is supported.
+cards from 2016 on). Only the **USA** version is supported (the European, Japanese
+and Korean versions have their code laid out differently). The USA version has
+**English, French and Spanish** text: Esc → Game → *Game language*.
 
 **Updating:** from 0.9.1 on, the game checks for a new release when it starts and tells
 you when there is one. Press **Esc → About → Download and install**, then **Restart

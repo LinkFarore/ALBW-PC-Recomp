@@ -4,6 +4,7 @@
 //   read ADDR LEN | write ADDR HEX | regs | shot PATH | threads | render on|off
 //   save PATH | load PATH | wav PATH|off | quit
 #include "albw_control.h"
+#include "albw_utf8.h"
 
 #include <algorithm>
 #include <cstring>
@@ -15,6 +16,15 @@
 
 namespace albw {
 
+// A command's file name: the rest of the line, so a folder with spaces in its
+// name (C:\Users\Jane Doe\...) works.
+std::string ReadPath(std::istream& in) {
+    std::string path;
+    std::getline(in >> std::ws, path);
+    while (!path.empty() && (path.back() == '\r' || path.back() == ' ' || path.back() == '\t')) path.pop_back();
+    return path;
+}
+
 namespace {
 
 // A WAV file being recorded from the game's audio.
@@ -22,7 +32,7 @@ class WavRecorder {
 public:
     bool Open(const std::string& path) {
         Close();
-        mFile = std::fopen(path.c_str(), "wb");
+        mFile = OpenFile(path, "wb");
         if (!mFile) return false;
         uint8_t header[44] = {};
         std::fwrite(header, 1, sizeof header, mFile);  // patched on close
@@ -126,7 +136,7 @@ int RunControlLoop(Session& game, const ControlExtension& extension, const std::
             std::vector<uint8_t> bytes(n);
             if (!game.Process().Memory().ReadBytes(std::stoul(a, nullptr, 16), bytes)) {
                 std::printf("err read\n");
-            } else if (FILE* f = std::fopen(path.c_str(), "wb")) {
+            } else if (FILE* f = OpenFile(path, "wb")) {
                 std::fwrite(bytes.data(), 1, bytes.size(), f);
                 std::fclose(f);
                 std::printf("ok\n");
@@ -146,19 +156,16 @@ int RunControlLoop(Session& game, const ControlExtension& extension, const std::
             for (int i = 0; i < 16; ++i) std::printf("%08x%c", s.r[i], i == 15 ? '\n' : ' ');
             std::printf("ok\n");
         } else if (cmd == "shot") {
-            std::string path;
-            in >> path;
+            const std::string path = ReadPath(in);
             game.WriteScreensPpm(path);
             std::printf("ok 400 480\n");
         } else if (cmd == "save" || cmd == "load") {
-            std::string path;
-            in >> path;
+            const std::string path = ReadPath(in);
             const std::string error = cmd == "save" ? game.SaveState(path) : game.LoadState(path);
             if (error.empty()) std::printf("ok\n");
             else std::printf("err %s\n", error.c_str());
         } else if (cmd == "wav") {
-            std::string path;
-            in >> path;
+            const std::string path = ReadPath(in);
             if (path == "off") {
                 wav.Close();
                 std::printf("ok\n");
@@ -166,12 +173,10 @@ int RunControlLoop(Session& game, const ControlExtension& extension, const std::
                 std::printf(wav.Open(path) ? "ok\n" : "err can't write\n");
             }
         } else if (cmd == "picadump") {  // picadump PATH: PICA registers + lighting LUTs
-            std::string path;
-            in >> path;
+            const std::string path = ReadPath(in);
             std::printf(game.Gpu().DumpPicaState(path) ? "ok\n" : "err\n");
         } else if (cmd == "tritrace") {  // tritrace PATH | tritrace off
-            std::string path;
-            in >> path;
+            const std::string path = ReadPath(in);
             std::printf(game.Gpu().TraceTriangles(path == "off" ? std::string() : path) ? "ok\n" : "err\n");
         } else if (cmd == "render") {
             std::string mode;

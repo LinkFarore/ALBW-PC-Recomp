@@ -21,6 +21,8 @@ __pycache__/
 *.ppm
 data/
 save/
+save-backups/
+save-backup-*/
 *.wav
 dist*/
 # Release downloads (they go on the Releases page, not in the code)

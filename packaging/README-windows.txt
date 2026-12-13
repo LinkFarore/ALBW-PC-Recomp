@@ -11,10 +11,14 @@ Not affiliated with Nintendo. Free software under the GPL-3.0 (LICENSE.txt).
 Setting up
 ----------
 1. Put your decrypted dump of A Link Between Worlds (USA) in this folder
-   (or the folder above it): the .3ds or .cci file.
+   (or the folder above it): the .3ds or .cci file. Only the USA version
+   works; it has English, French and Spanish text (Esc > Game > Game
+   language).
 2. To keep your saves, copy Save_0.bin, Save_1.bin, Save_2.bin and
    SaveCommon.bin (from your 3DS, backed up with Checkpoint or JKSM) into a
-   folder called "save" here. Without them you start fresh.
+   folder called "save" here. Without them you start fresh (all four are
+   needed: without SaveCommon.bin the game starts fresh too). Each start
+   keeps a copy of the save folder in "save-backups".
 3. Start albw.exe. The first start takes a few seconds to prepare the "data"
    folder from your dump. The dump stays where it is, and the game reads from it.
 

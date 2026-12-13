@@ -18,7 +18,7 @@ void TouchInput::StartTap(TouchSpot spot) {
 }
 
 std::optional<std::pair<int, int>> TouchInput::Update(const ActionSet& held, float rx, float ry,
-                                                      std::optional<std::pair<int, int>> mouse, uint16_t lowerMode,
+                                                      std::optional<std::pair<int, int>> mouse, uint16_t lowerMode, bool gameUi,
                                                       LayoutState& layout, bool wholeScreenShown) {
     const ActionSet pressed = held & ~mPrevious;
     mPrevious = held;
@@ -27,7 +27,9 @@ std::optional<std::pair<int, int>> TouchInput::Update(const ActionSet& held, flo
     // Shortcuts: tap the touch screen's own controls (spots in albw_touch.h).
     // In the Items or Gear menu the tab spots fall on its Close bar, so the
     // same button closes the menu again.
-    if (mTapFrames == 0) {
+    // Only while the game's touch-screen UI is up: on the title and file
+    // select the same spots are other buttons (the Gear tab's is "Erase").
+    if (mTapFrames == 0 && gameUi) {
         if (pressed[int(Action::Items)]) StartTap(kItemsTab);
         else if (pressed[int(Action::Gear)]) StartTap(kGearTab);
         else if (pressed[int(Action::Bell)] && lowerMode == 13) StartTap(kBell);

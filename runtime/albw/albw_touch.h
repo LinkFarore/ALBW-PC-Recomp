@@ -46,7 +46,7 @@ public:
     // returns the touch the game gets this frame.
     std::optional<std::pair<int, int>> Update(const ActionSet& held, float rx, float ry,
                                               std::optional<std::pair<int, int>> mouse, uint16_t lowerMode,
-                                              LayoutState& layout, bool wholeScreenShown);
+                                              bool gameUi, LayoutState& layout, bool wholeScreenShown);
     // The pointer brought the touch screen up (and will put it away again).
     bool ShowingForPointer() const { return mShownForPointer; }
 

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.9.3 (in progress)
+
+- **French and Spanish:** the USA version has both, and Esc → Game → *Game language*
+  now switches to them (from the next start). The few messages about the Touch Screen
+  are reworded in all three languages.
+- **Folders with any name:** save states and the self-test's pictures failed in a folder
+  whose path has letters outside the Windows code page (Cyrillic, Polish, Japanese...),
+  and the self-test's save state and pictures failed in a folder with a space in its
+  name.
+- A European, Japanese or Korean dump now gets a clear message saying which version it
+  is and that only the USA version works for now.
+- The Items and Gear shortcuts no longer press the file select's buttons (Gear landed on
+  *Erase*).
+- **Moving the game's folder** after the first start no longer stops it with "RomFS image
+  is missing or has changed size": the game finds the dump again and prepares its data
+  anew. The same goes for a `data` folder with files missing.
+- **Saves are backed up**: each start whose `save` folder changed copies it to
+  `save-backups` (the newest 10 are kept). The game writes over all its save files when
+  it finds one missing or damaged, without asking.
+- Saves brought from a 3DS **without `SaveCommon.bin`** now get a warning before the game
+  starts (it would start fresh and write over them), with *Quit* or *Start fresh*.
+- Clear messages for a dump that's cut short ("the file is 7 MB, but the game in it needs
+  678 MB") and for a folder the game can't write to (it used to crash).
+
 ## 0.9.2
 
 - **Much faster in big rooms** (Hyrule Castle and the like): the game flushes its

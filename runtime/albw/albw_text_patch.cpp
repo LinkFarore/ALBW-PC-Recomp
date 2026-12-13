@@ -1,6 +1,6 @@
 // Messages that send the player to the Touch Screen, reworded for the PC.
 //
-// The game's text is in US_English/*.szs: Yaz0-compressed SARC archives of
+// The game's text is in US_English/*.szs (US_French, US_Spanish): Yaz0-compressed SARC archives of
 // MSBT message files.  The few messages about the Touch Screen are found by
 // label, their text is edited (substring replacements, so the colour and
 // pause codes around the words stay), and the archive is rebuilt, compressed
@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -130,7 +131,8 @@ struct Edit {
     const char16_t* From;
     const char16_t* To;
 };
-constexpr Edit kEdits[] = {
+// English.
+constexpr Edit kEditsEnglish[] = {
     // The lamp's item-get text.
     {"kandelaar", u"Equip it\non the Touch Screen.", u"Equip it\nfrom the Items menu."},
     // The Maiamai, about the Maiamai Map button.
@@ -141,6 +143,23 @@ constexpr Edit kEdits[] = {
     // Naming a file (the PC version asks in a text box).
     {"T_Guide_00", u"Type on the Touch Screen.", u"Type a name."},
 };
+// French (the USA version's Canadian French): the same messages.
+constexpr Edit kEditsFrench[] = {
+    {"kandelaar", u"Équipez-la depuis l'écran tactile.", u"Équipez-la depuis le menu des objets."},
+    {"lgt_FieldLight35_Kinsta_Msg27", u"Toi toucher l'icône de la ", u"Toi ouvrir la "},
+    {"lgt_FieldLight35_Kinsta_Msg27", u" sur l'écran tactile!", u" sur ta carte!"},
+    {"lgt_NpcRental_30", u"Regarde l'écran tactile, tu veux?", u"Regarde le menu des objets, tu veux?"},
+    {"T_Guide_00", u"Tapez un nom sur l'écran.", u"Tapez un nom."},
+};
+// Spanish (the USA version's Latin American Spanish).
+constexpr Edit kEditsSpanish[] = {
+    {"kandelaar", u"Utiliza la pantalla táctil\npara equiparte con ella.", u"Equípala desde\nel menú de objetos."},
+    {"lgt_FieldLight35_Kinsta_Msg27", u"¡Toca el icono del ", u"¡Abre el "},
+    {"lgt_FieldLight35_Kinsta_Msg27", u"en\nla pantalla táctil, por favor!", u"desde\ntu mapa, por favor!"},
+    {"lgt_NpcRental_30", u"a la pantalla táctil?", u"al menú de objetos?"},
+    {"T_Guide_00", u"Escribe en la pantalla táctil.", u"Escribe un nombre."},
+};
+std::span<const Edit> gEdits = kEditsEnglish;
 
 std::u16string Chars(const uint8_t* p, size_t bytes) {
     std::u16string s(bytes / 2, u'\0');
@@ -203,7 +222,7 @@ std::vector<uint8_t> EditMsbt(const uint8_t* d, size_t size, int* changed) {
         texts[i] = Chars(t + a, b - a);
     }
     int edits = 0;
-    for (const auto& e : kEdits) {
+    for (const auto& e : gEdits) {
         for (const auto& [label, index] : labels) {
             if (label != e.Label || index >= count) continue;
             auto& s = texts[index];
@@ -297,12 +316,16 @@ std::vector<uint8_t> EditSarc(const std::vector<uint8_t>& d, int* changed) {
 
 }  // namespace
 
-std::string AddTextPatches(RomFsPatcher& patcher) {
+std::string AddTextPatches(RomFsPatcher& patcher, GameLanguage language) {
+    const char* folder = "US_English/";
+    gEdits = kEditsEnglish;
+    if (language == GameLanguage::French) folder = "US_French/", gEdits = kEditsFrench;
+    if (language == GameLanguage::Spanish) folder = "US_Spanish/", gEdits = kEditsSpanish;
     static const char* kArchives[] = {"AttractionDark", "AttractionLight", "CaveDark", "CaveLight", "CrossBattle",
                                       "Demo", "FieldDark", "FieldLight", "IndoorDark", "IndoorLight", "LanguageBoot"};
     int messages = 0, archives = 0;
     for (const char* name : kArchives) {
-        const std::string path = std::string("US_English/") + name + ".szs";
+        const std::string path = std::string(folder) + name + ".szs";
         const auto where = patcher.Find(path);
         if (!where) continue;
         const auto sarc = Yaz0Decode(patcher.Read(where->first, where->second));

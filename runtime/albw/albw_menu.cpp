@@ -315,6 +315,19 @@ void Menu::DrawGame() {
           "kept at 300 instead.")
         ? Changed()
         : void();
+    {
+        static const char* kCodes[] = {"en", "fr", "es"};
+        static const char* kNames[] = {"English", "Fran\xC3\xA7" "ais", "Espa\xC3\xB1" "ol"};
+        int language = 0;
+        for (int i = 0; i < 3; ++i)
+            if (mSettings.Language == kCodes[i]) language = i;
+        ImGui::SetNextItemWidth(w);
+        if (ImGui::Combo("Game language (next start)", &language, kNames, IM_ARRAYSIZE(kNames))) {
+            mSettings.Language = kCodes[language];
+            Changed();
+        }
+        Help("The USA version of the game has English, French and Spanish text.");
+    }
 
     Heading("Save states");
     Help("A snapshot of the whole game at this moment, separate from the game's own save files. "

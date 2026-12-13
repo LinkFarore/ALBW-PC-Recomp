@@ -33,6 +33,8 @@ struct SessionOptions {
     bool HudLayoutPatch = false;
     // Reword the few messages that send the player to the Touch Screen.
     bool TextPatch = true;
+    // The game's language: the 3DS system language it reads (English, French, Spanish).
+    GameLanguage Language = GameLanguage::English;
     // The software keyboard (renaming a file); unset: the game's suggestion.
     std::function<Oot3dNativeGame::NativeA32CtrHostConfig::AlbwKeyboardResult(
         const Oot3dNativeGame::NativeA32CtrHostConfig::AlbwKeyboardRequest&)>

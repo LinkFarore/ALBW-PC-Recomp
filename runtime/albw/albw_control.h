@@ -14,6 +14,9 @@ using ControlExtension = std::function<bool(const std::string& command, std::ist
 
 // Runs the control protocol until "quit" or end of input.  Returns 0.
 // `onFrame` (optional) runs before every frame the "frames" command runs.
+// The rest of a command line as a file name (spaces allowed).
+std::string ReadPath(std::istream& in);
+
 int RunControlLoop(Session& session, const ControlExtension& extension = {},
                    const std::function<void()>& onFrame = {});
 

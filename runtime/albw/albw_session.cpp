@@ -1,5 +1,6 @@
 // See albw_session.h.
 #include "albw_session.h"
+#include "albw_utf8.h"
 
 #include "albw_interp.h"
 #include "oot3d_native_a32_dsp_memory_adapter.h"
@@ -72,7 +73,7 @@ Session::Session(const SessionOptions& options, const GpuFactory& makeGpu) {
     config.SaveDataDirectory = options.SaveDir;
     config.AlbwExeFsDirectory = std::filesystem::absolute(options.ManifestPath).parent_path();
     config.SystemRegion = 1;    // USA
-    config.SystemLanguage = 1;  // English
+    config.SystemLanguage = static_cast<uint8_t>(options.Language);  // 1 English, 2 French, 5 Spanish
     config.RetainFullSvcHistory = options.TraceSvcs;
     config.AlbwKeyboard = options.Keyboard;
     {
@@ -83,7 +84,7 @@ Session::Session(const SessionOptions& options, const GpuFactory& makeGpu) {
         if (patcher->Open(mManifest->RomFsImagePath, mManifest->RomFsImageOffset, mManifest->RomFsImageSize,
                           &patchError)) {
             if (options.HudLayoutPatch) std::fprintf(stderr, "[albw] %s\n", AddHudLayoutPatches(*patcher).c_str());
-            if (options.TextPatch) std::fprintf(stderr, "[albw] %s\n", AddTextPatches(*patcher).c_str());
+            if (options.TextPatch) std::fprintf(stderr, "[albw] %s\n", AddTextPatches(*patcher, options.Language).c_str());
             if (patcher->PatchCount()) {
                 config.AlbwRomFsReadHook = [patcher](uint64_t offset, std::span<uint8_t> bytes) {
                     patcher->Apply(offset, bytes);
@@ -185,7 +186,7 @@ std::vector<uint8_t> Session::Screens400x480() {
 
 bool Session::WriteScreensPpm(const std::string& path) {
     const auto rgb = Screens400x480();
-    FILE* f = std::fopen(path.c_str(), "wb");
+    FILE* f = OpenFile(path, "wb");
     if (!f) return false;
     std::fprintf(f, "P6\n400 480\n255\n");
     std::fwrite(rgb.data(), 1, rgb.size(), f);
@@ -208,7 +209,7 @@ std::string Session::SaveState(const std::string& path) {
         std::vector<uint8_t> packed(ZSTD_compressBound(cbor.size()));
         const size_t n = ZSTD_compress(packed.data(), packed.size(), cbor.data(), cbor.size(), 3);
         if (ZSTD_isError(n)) return ZSTD_getErrorName(n);
-        std::ofstream out(path, std::ios::binary);
+        std::ofstream out(Utf8Path(path), std::ios::binary);
         out.write(reinterpret_cast<const char*>(packed.data()), static_cast<std::streamsize>(n));
         return out.good() ? std::string{} : "can't write " + path;
     } catch (const std::exception& e) {
@@ -218,7 +219,7 @@ std::string Session::SaveState(const std::string& path) {
 
 std::string Session::LoadState(const std::string& path) {
     try {
-        std::ifstream in(path, std::ios::binary);
+        std::ifstream in(Utf8Path(path), std::ios::binary);
         if (!in) return "can't open " + path;
         const std::vector<uint8_t> packed((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         const unsigned long long size = ZSTD_getFrameContentSize(packed.data(), packed.size());
@@ -290,7 +291,7 @@ void Session::Report(FILE* out, double seconds) {
 }
 
 void Session::WriteSvcTrace(const std::string& path) {
-    if (FILE* f = std::fopen(path.c_str(), "w")) {
+    if (FILE* f = OpenFile(path, "w")) {
         for (const auto& ev : mHost->SvcEvents())
             std::fprintf(f, "t%u svc %02x pc=%08x %s %s %08x\n", ev.ThreadId, ev.Immediate, ev.Pc,
                          ev.Handled ? "ok " : "ERR", ev.Name.c_str(), ev.Detail);

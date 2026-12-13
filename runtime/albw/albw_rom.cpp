@@ -1,5 +1,6 @@
 // First-run preparation from the player's own ROM: see albw_rom.h.
 #include "albw_rom.h"
+#include "albw_utf8.h"
 
 #include <nlohmann/json.hpp>
 
@@ -63,7 +64,30 @@ bool DecompressCode(std::span<const uint8_t> in, std::vector<uint8_t>& out) {
     return true;
 }
 
+std::string CantWrite(const std::filesystem::path& path, const std::error_code& ec) {
+    return "can't write " + path.string() + (ec ? " (" + ec.message() + ")" : std::string()) +
+           ". Move the game's folder somewhere you can write to, like Documents (not Program Files).";
+}
+
 }  // namespace
+
+std::string CheckGameData(const std::filesystem::path& dataDir, std::string* dumpPath) {
+    namespace fs = std::filesystem;
+    std::ifstream in(dataDir / "process_manifest.json");
+    if (!in) return "no game data yet";
+    const auto manifest = nlohmann::json::parse(in, nullptr, false);
+    if (manifest.is_discarded() || !manifest.contains("source")) return "the game data is damaged";
+    const auto& source = manifest["source"];
+    std::error_code ec;
+    const auto codeSize = fs::file_size(dataDir / "code.bin", ec);
+    if (ec || codeSize != source.value("code_bin_size", uint64_t(0))) return "the game data is incomplete";
+    const std::string dump = source.value("romfs_image_path", std::string());
+    if (dumpPath) *dumpPath = dump;
+    const auto dumpSize = fs::file_size(Utf8Path(dump), ec);
+    if (ec) return "the dump isn't at " + dump + " any more";
+    if (dumpSize != source.value("romfs_image_file_size", uint64_t(0))) return "the dump at " + dump + " has changed";
+    return {};
+}
 
 std::string PrepareGameData(const std::filesystem::path& rom, const std::filesystem::path& templatePath,
                             const std::filesystem::path& dataDir) {
@@ -75,10 +99,30 @@ std::string PrepareGameData(const std::filesystem::path& rom, const std::filesys
         return rom.filename().string() + " is not a 3DS cartridge dump (.3ds/.cci)";
     const uint64_t base = U32(ncsd + 0x120) * kMediaUnit;
     uint8_t ncch[0x200];
+    {
+        // A dump cut short (a failed copy or download) passes every header check
+        // and then fails deep in the game: compare its size with the partition's.
+        std::error_code ec;
+        const uint64_t have = fs::file_size(rom, ec);
+        const uint64_t need = base + uint64_t(U32(ncsd + 0x124)) * kMediaUnit;
+        if (!ec && have < need)
+            return "the dump is incomplete: the file is " + std::to_string(have >> 20) + " MB, but the game in it needs " +
+                   std::to_string(need >> 20) + " MB. Copy or dump it again.";
+    }
     if (!ReadAt(f, base, ncch, sizeof ncch) || std::memcmp(ncch + 0x100, "NCCH", 4) != 0)
         return "the dump has no game partition";
     if ((ncch[0x18F] & 4) == 0)
         return "the dump is encrypted; make a decrypted dump of your cartridge (e.g. with GodMode9) and try again";
+    if (std::memcmp(ncch + 0x150, "CTR-P-BZL", 9) == 0 && ncch[0x159] != 'E') {
+        // Another region's A Link Between Worlds: its program code is laid out
+        // differently, and the port is built from the USA version's.
+        const char r = static_cast<char>(ncch[0x159]);
+        const char* region = r == 'P' ? "European" : r == 'J' ? "Japanese" : r == 'K' ? "Korean" : "a non-USA";
+        return std::string("this is the ") + region +
+               " version of A Link Between Worlds. The port only works with the USA version "
+               "(CTR-P-BZLE) for now. The USA version has English, French and Spanish text "
+               "(Esc > Game > Game language).";
+    }
     if (std::memcmp(ncch + 0x150, "CTR-P-BZLE", 10) != 0)
         return "this isn't A Link Between Worlds (USA, CTR-P-BZLE)";
 
@@ -90,7 +134,11 @@ std::string PrepareGameData(const std::filesystem::path& rom, const std::filesys
     const uint64_t exefs = base + U32(ncch + 0x1A0) * kMediaUnit;
     uint8_t exefsHeader[0x200];
     if (!ReadAt(f, exefs, exefsHeader, sizeof exefsHeader)) return "can't read the ExeFS";
-    fs::create_directories(dataDir);
+    {
+        std::error_code ec;
+        fs::create_directories(dataDir, ec);
+        if (ec || !fs::is_directory(dataDir)) return CantWrite(dataDir, ec);
+    }
     bool haveCode = false;
     for (int i = 0; i < 10; i++) {
         const uint8_t* e = exefsHeader + i * 16;
@@ -106,8 +154,9 @@ std::string PrepareGameData(const std::filesystem::path& rom, const std::filesys
             } else {
                 code = std::move(data);
             }
-            std::ofstream(dataDir / "code.bin", std::ios::binary)
-                .write(reinterpret_cast<const char*>(code.data()), static_cast<std::streamsize>(code.size()));
+            std::ofstream out(dataDir / "code.bin", std::ios::binary);
+            out.write(reinterpret_cast<const char*>(code.data()), static_cast<std::streamsize>(code.size()));
+            if (!out) return CantWrite(dataDir / "code.bin", {});
             haveCode = true;
         } else if (std::strcmp(name, "icon") == 0) {
             std::ofstream(dataDir / "exefs_icon", std::ios::binary)
@@ -143,7 +192,9 @@ std::string PrepareGameData(const std::filesystem::path& rom, const std::filesys
         {"romfs_service_size", tmpl["romfs_service_size"]},
         {"layout_authority", tmpl["layout_authority"]},
     };
-    std::ofstream(dataDir / "process_manifest.json") << manifest.dump(1);
+    std::ofstream out(dataDir / "process_manifest.json");
+    out << manifest.dump(1);
+    if (!out) return CantWrite(dataDir / "process_manifest.json", {});
     return {};
 }
 
