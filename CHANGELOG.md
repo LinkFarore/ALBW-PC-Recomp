@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.3 (in progress)
+## 0.9.3 (2026-12-13)
 
 - **French and Spanish:** the USA version has both, and Esc → Game → *Game language*
   now switches to them (from the next start). The few messages about the Touch Screen
