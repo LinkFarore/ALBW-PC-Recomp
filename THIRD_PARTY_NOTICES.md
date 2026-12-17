@@ -33,7 +33,9 @@ albw-decomp-ai contributors. Its function table (`funcs.json`) and symbol names
 (`shared/symbols.jsonl`) are fetched by `tools/prepare.py` when the game is prepared and
 decide which functions the recompiler builds and what they're called in the generated
 code. Its MIT licence text is in `licenses/albw-decomp-ai-MIT.txt` (shipped with
-releases too).
+releases too). The other regions' function tables in `config/albw-<region>.functions.csv`
+are that table carried over to each region's code by `tools/region/` (addresses and
+names only), with the names from both projects below.
 
 ## albw-decomp (GPL-3.0)
 

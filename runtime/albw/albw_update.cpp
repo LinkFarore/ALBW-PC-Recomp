@@ -354,12 +354,18 @@ void Updater::DoInstall() {
     if (!error.empty()) return Fail("Couldn't unpack the update: " + error + ".");
     if (!fs::exists(staging / "albw.exe")) return Fail("The update has no albw.exe in it.");
 
-    // A different process manifest: data/ is prepared again on the next start.
+    // A changed process template (one per region): data/ is prepared again on
+    // the next start.  A template that's new (a region added) changes nothing.
     auto read = [](const fs::path& p) {
         std::ifstream in(p, std::ios::binary);
         return std::string(std::istreambuf_iterator<char>(in), {});
     };
-    const bool resetData = read(staging / "albw-usa.process.json") != read(mBase / "albw-usa.process.json");
+    bool resetData = false;
+    for (const auto& entry : fs::directory_iterator(staging, ec)) {
+        const auto name = entry.path().filename().string();
+        if (name.rfind("albw-", 0) != 0 || entry.path().extension() != ".json") continue;
+        if (fs::exists(mBase / name, ec) && read(entry.path()) != read(mBase / name)) resetData = true;
+    }
 
     // Swap the files in: the running program by renaming it out of the way.
     const fs::path program = ProgramPath();

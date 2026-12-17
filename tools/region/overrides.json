@@ -1,0 +1,7 @@
+{
+ "jpn": {
+  "excluded_roots": [
+   {"entry": "0x005A0010", "why": "data word 0x005A0010 (a flags table at 0x713890, as in USA) that lands on a data table in this region's code"}
+  ]
+ }
+}

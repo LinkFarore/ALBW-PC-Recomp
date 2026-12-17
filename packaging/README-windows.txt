@@ -10,10 +10,11 @@ Not affiliated with Nintendo. Free software under the GPL-3.0 (LICENSE.txt).
 
 Setting up
 ----------
-1. Put your decrypted dump of A Link Between Worlds (USA) in this folder
-   (or the folder above it): the .3ds or .cci file. Only the USA version
-   works; it has English, French and Spanish text (Esc > Game > Game
-   language).
+1. Put your decrypted dump of A Link Between Worlds in this folder (or the
+   folder above it): the .3ds, .cci or decrypted .cia file. USA, European,
+   Japanese and Korean versions all work. The USA version has English,
+   French and Spanish text, the European one also German and Italian
+   (Esc > Game > Game language).
 2. To keep your saves, copy Save_0.bin, Save_1.bin, Save_2.bin and
    SaveCommon.bin (from your 3DS, backed up with Checkpoint or JKSM) into a
    folder called "save" here. Without them you start fresh (all four are
@@ -76,8 +77,8 @@ F11  fullscreen
 Texture packs
 -------------
 Put a pack in load\textures\00040000000EC300\ (the menu's Texture packs page
-has a button that opens it). Packs for Azahar/Citra, USA version, work as
-they are. "Dump textures" (then restart) writes the game's textures to
+has a button that opens it), whichever version you play. Packs for
+Azahar/Citra, USA version, work as they are. "Dump textures" (then restart) writes the game's textures to
 dump\textures\00040000000EC300\ for making packs.
 
 In the single-screen layout the top screen is the picture while you play,

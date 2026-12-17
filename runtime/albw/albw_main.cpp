@@ -283,11 +283,10 @@ int main(int argc, char** argv) {
     albw_gpu::StartEmulatorLog(userDir);
 
     options.HudLayoutPatch = !originalHud;
-    // The USA version has English, French and Spanish; the game picks one from
-    // the 3DS system language.
-    options.Language = settings.Language == "fr"   ? albw::GameLanguage::French
-                       : settings.Language == "es" ? albw::GameLanguage::Spanish
-                                                   : albw::GameLanguage::English;
+    // The game picks its language from the 3DS system language.  The USA
+    // version has English, French and Spanish, the European one also German
+    // and Italian; a language the player's copy lacks falls back to its usual one.
+    options.Language = albw::LanguageFromCode(settings.Language);
     // Play Coins (Hint Ghosts): the 3DS counts steps; here they're kept full.
     if (settings.FullPlayCoins) {
         const fs::path dir = fs::path(options.SaveDir).parent_path() / "extdata_f000000b";
@@ -351,7 +350,7 @@ int main(int argc, char** argv) {
                 for (const auto& entry : fs::directory_iterator(dir, ec)) {
                     auto ext = entry.path().extension().string();
                     for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                    if (entry.is_regular_file() && (ext == ".3ds" || ext == ".cci")) {
+                    if (entry.is_regular_file() && (ext == ".3ds" || ext == ".cci" || ext == ".cia")) {
                         romPath = entry.path();
                         break;
                     }
@@ -361,14 +360,14 @@ int main(int argc, char** argv) {
         }
         std::string error;
         if (romPath.empty()) {
-            error = "Put your decrypted dump of A Link Between Worlds (USA, a .3ds or .cci file) in\n" +
+            error = "Put your decrypted dump of A Link Between Worlds (a .3ds, .cci or decrypted .cia file) in\n" +
                     baseDir.string() + "\nand start the game again.";
             if (!previousDump.empty())
                 error += "\n\nThe game reads its files from the dump while you play, and it isn't at\n" + previousDump +
                          "\nany more. Keep the dump next to the program.";
         } else {
             std::fprintf(stderr, "preparing game data from %s\n", romPath.string().c_str());
-            error = albw::PrepareGameData(romPath, baseDir / "albw-usa.process.json", dataDir);
+            error = albw::PrepareGameData(romPath, baseDir, dataDir);
             if (!error.empty()) error = "Couldn't use " + romPath.filename().string() + ": " + error;
         }
         if (!error.empty()) {

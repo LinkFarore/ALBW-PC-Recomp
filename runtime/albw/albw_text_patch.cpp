@@ -1,6 +1,6 @@
 // Messages that send the player to the Touch Screen, reworded for the PC.
 //
-// The game's text is in US_English/*.szs (US_French, US_Spanish): Yaz0-compressed SARC archives of
+// The game's text is in <region>_<language>/*.szs (US_English, EU_German, ...): Yaz0-compressed SARC archives of
 // MSBT message files.  The few messages about the Touch Screen are found by
 // label, their text is edited (substring replacements, so the colour and
 // pause codes around the words stay), and the archive is rebuilt, compressed
@@ -9,12 +9,14 @@
 // game's 15,000 English messages only these few mention the touch screen as
 // a control; "touch the Triforce" and the like are left alone.
 #include "albw_romfs_patch.h"
+#include "albw_region.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace albw {
@@ -128,8 +130,8 @@ std::vector<uint8_t> Yaz0Encode(const std::vector<uint8_t>& data) {
 // ---- The rewording ----
 struct Edit {
     const char* Label;
-    const char16_t* From;
-    const char16_t* To;
+    std::u16string_view From;  // may hold control codes (Japanese ruby: \x0E, 0, 0, size, ...)
+    std::u16string_view To;
 };
 // English.
 constexpr Edit kEditsEnglish[] = {
@@ -158,6 +160,55 @@ constexpr Edit kEditsSpanish[] = {
     {"lgt_FieldLight35_Kinsta_Msg27", u"en\nla pantalla táctil, por favor!", u"desde\ntu mapa, por favor!"},
     {"lgt_NpcRental_30", u"a la pantalla táctil?", u"al menú de objetos?"},
     {"T_Guide_00", u"Escribe en la pantalla táctil.", u"Escribe un nombre."},
+};
+// The European version's French, German, Italian and Spanish (its English is
+// the USA version's, word for word).
+constexpr Edit kEditsEuFrench[] = {
+    {"kandelaar", u"Équipez-la depuis l'écran tactile.", u"Équipez-la depuis le menu des objets."},
+    {"lgt_FieldLight35_Kinsta_Msg27", u"Touche l'icône de la ", u"Ouvre la "},
+    {"lgt_FieldLight35_Kinsta_Msg27", u" sur l'écran tactile !", u" sur ta carte !"},
+    {"lgt_NpcRental_30", u"Regarde l'écran tactile, tu veux ?", u"Regarde le menu des objets, tu veux ?"},
+    {"T_Guide_00", u"Tapez un nom sur l'écran.", u"Tapez un nom."},
+};
+constexpr Edit kEditsEuGerman[] = {
+    {"kandelaar", u"Rüste sie auf dem unteren\nBildschirm aus.", u"Rüste sie im\nGegenstandsmenü aus."},
+    {"lgt_FieldLight35_Kinsta_Msg27", u"drückst du ihr Touchscreen-Emblem!", u"öffnest du sie auf deiner Karte!"},
+    {"lgt_NpcRental_30", u"Sieh mal auf den\nunteren Bildschirm!", u"Sieh mal ins\nGegenstandsmenü!"},
+    {"T_Guide_00", u"Verwende den Touchscreen.", u"Gib einen Namen ein."},
+};
+constexpr Edit kEditsEuItalian[] = {
+    {"kandelaar", u"Usa il touch screen per\nequipaggiarla.", u"Equipaggiala dal\nmenu degli oggetti."},
+    {"lgt_FieldLight35_Kinsta_Msg27", u"Tocca il pulshante della ", u"Apri la "},
+    {"lgt_FieldLight35_Kinsta_Msg27", u"\nshul touch screen!", u"\nshulla tua mappa!"},
+    {"lgt_NpcRental_30", u"Ti dispiace dare un'occhiata\nal touch screen?", u"Ti dispiace dare un'occhiata\nal menu degli oggetti?"},
+    {"T_Guide_00", u"Digita sul touch screen.", u"Digita un nome."},
+};
+constexpr Edit kEditsEuSpanish[] = {
+    {"kandelaar", u"Utiliza la pantalla táctil\npara equiparte con ella.", u"Equípala desde\nel menú de objetos."},
+    {"lgt_FieldLight35_Kinsta_Msg27", u"¡Toca el icono del ", u"¡Abre el "},
+    {"lgt_FieldLight35_Kinsta_Msg27", u"en\nla pantalla táctil, porfa!", u"desde\ntu mapa, porfa!"},
+    {"lgt_NpcRental_30", u"a la pantalla táctil?", u"al menú de objetos?"},
+    {"T_Guide_00", u"Escribe en la pantalla táctil.", u"Escribe un nombre."},
+};
+// Korean.
+constexpr Edit kEditsKorean[] = {
+    {"kandelaar", u"아래 화면을 이용해서 세팅해 보자", u"아이템 메뉴에서 세팅해 보자"},
+    {"lgt_FieldLight35_Kinsta_Msg27", u"아래 화면의 「달삐 맵」 버튼을\n플리즈 터치!", u"지도에서 「달삐 맵」을\n플리즈 열어 봐!"},
+    {"lgt_NpcRental_30", u"아래 화면을 봐 주시겠어요?", u"아이템 메뉴를 봐 주시겠어요?"},
+    {"T_Guide_00", u"터치하여 입력해 주십시오", u"이름을 입력해 주십시오"},
+};
+// Japanese.  下画面 ("lower screen") carries ruby (reading) codes, so they're
+// part of what's replaced: \x0E, group 0, type 0, size, base length, reading length, reading.
+using namespace std::string_view_literals;
+constexpr Edit kEditsJapanese[] = {
+    {"kandelaar",
+     u"\x0E\0\0\x08\x02\x04した下\x0E\0\0\x0A\x04\x06がめん画面を\x0E\0\0\x08\x02\x04つか使ってセットしてみよう"sv,
+     u"アイテムメニューからセットしてみよう"sv},
+    {"lgt_FieldLight35_Kinsta_Msg27",
+     u"\x0E\0\0\x08\x02\x04した下\x0E\0\0\x0A\x04\x06がめん画面の「マイマイマップ」ボタンを\nタッチして"sv,
+     u"マップから「マイマイマップ」を\n開いて"sv},
+    {"lgt_NpcRental_30", u"\x0E\0\0\x08\x02\x04した下\x0E\0\0\x0A\x04\x06がめん画面を"sv, u"アイテムメニューを"sv},
+    {"T_Guide_00", u"タッチで入力してください"sv, u"名前を入力してください"sv},
 };
 std::span<const Edit> gEdits = kEditsEnglish;
 
@@ -226,10 +277,10 @@ std::vector<uint8_t> EditMsbt(const uint8_t* d, size_t size, int* changed) {
         for (const auto& [label, index] : labels) {
             if (label != e.Label || index >= count) continue;
             auto& s = texts[index];
-            const std::u16string from = e.From;
+            const std::u16string from(e.From);
             const auto at = s.find(from);
             if (at == std::u16string::npos) continue;
-            s.replace(at, from.size(), e.To);
+            s.replace(at, from.size(), std::u16string(e.To));
             ++edits;
         }
     }
@@ -317,10 +368,21 @@ std::vector<uint8_t> EditSarc(const std::vector<uint8_t>& d, int* changed) {
 }  // namespace
 
 std::string AddTextPatches(RomFsPatcher& patcher, GameLanguage language) {
-    const char* folder = "US_English/";
+    const bool eu = std::string(ActiveRegion().TextPrefix) == "EU_";
+    const char* langName = "English";
     gEdits = kEditsEnglish;
-    if (language == GameLanguage::French) folder = "US_French/", gEdits = kEditsFrench;
-    if (language == GameLanguage::Spanish) folder = "US_Spanish/", gEdits = kEditsSpanish;
+    switch (language) {
+    case GameLanguage::French: langName = "French", gEdits = eu ? std::span<const Edit>(kEditsEuFrench) : kEditsFrench; break;
+    case GameLanguage::Spanish: langName = "Spanish", gEdits = eu ? std::span<const Edit>(kEditsEuSpanish) : kEditsSpanish; break;
+    case GameLanguage::German: langName = "German", gEdits = kEditsEuGerman; break;
+    case GameLanguage::Italian: langName = "Italian", gEdits = kEditsEuItalian; break;
+    case GameLanguage::Japanese: langName = "Japanese", gEdits = kEditsJapanese; break;
+    case GameLanguage::Korean: langName = "Korean", gEdits = kEditsKorean; break;
+    default: break;
+    }
+    const std::string folderName = std::string(ActiveRegion().TextPrefix) + langName + "/";
+    if (gEdits.empty()) return "text: nothing to reword in " + folderName;
+    const char* folder = folderName.c_str();
     static const char* kArchives[] = {"AttractionDark", "AttractionLight", "CaveDark", "CaveLight", "CrossBattle",
                                       "Demo", "FieldDark", "FieldLight", "IndoorDark", "IndoorLight", "LanguageBoot"};
     int messages = 0, archives = 0;

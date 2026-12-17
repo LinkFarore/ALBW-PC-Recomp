@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(albw_recomp VERSION 0.9.3 LANGUAGES C CXX)
+project(albw_recomp VERSION 0.9.4 LANGUAGES C CXX)
 
 # Where the in-game updater looks for new releases (owner/repository on GitHub).
 set(ALBW_UPDATE_REPO "LinkFarore/ALBW-PC-Recomp" CACHE STRING "GitHub repository the updater checks")
@@ -12,7 +12,10 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 # Generated C++ from tools/recomp (never committed: it is derived from the game).
-set(ALBW_GENERATED_DIR "" CACHE PATH "Directory holding the generated whole-AOT C++")
+set(ALBW_GENERATED_DIR "" CACHE PATH "Directory holding the generated whole-AOT C++ (USA)")
+set(ALBW_GENERATED_DIR_EUR "" CACHE PATH "Generated C++ for the European version (optional)")
+set(ALBW_GENERATED_DIR_KOR "" CACHE PATH "Generated C++ for the Korean version (optional)")
+set(ALBW_GENERATED_DIR_JPN "" CACHE PATH "Generated C++ for the Japanese version (optional)")
 set(ALBW_GENERATED_OPT "-O0" CACHE STRING "Optimisation level for generated code (-O0 for fast dev builds)")
 
 find_package(nlohmann_json QUIET)
@@ -186,16 +189,32 @@ target_link_libraries(albw_gpu PUBLIC albw_ctr albw_imgui nlohmann_json::nlohman
 
 # ---- Generated game code --------------------------------------------------
 if(ALBW_GENERATED_DIR)
-  file(GLOB ALBW_GENERATED_SOURCES CONFIGURE_DEPENDS
-    "${ALBW_GENERATED_DIR}/oot3d_whole_aot_shard_*.cpp")
-  add_library(albw_game STATIC
-    "${ALBW_GENERATED_DIR}/oot3d_whole_aot_generated.cpp"
-    ${ALBW_GENERATED_SOURCES})
-  target_include_directories(albw_game PUBLIC "${ALBW_GENERATED_DIR}")
+  # One copy of the recompiled game per region (tools/prepare.py --region R
+  # --suffix R), each with its own symbol names; albw_region.cpp picks the one
+  # matching the player's dump.
+  add_library(albw_game STATIC runtime/albw/albw_region.cpp)
   target_link_libraries(albw_game PUBLIC albw_ctr)
-  # Generated shards are huge (about 4 MB of C++ each).  Exact FP flags are
-  # mandatory; the optimisation level is ALBW_GENERATED_OPT.
-  target_compile_options(albw_game PRIVATE ${ALBW_GENERATED_OPT} ${ALBW_GUEST_FLAGS} -w)
+  foreach(region USA EUR KOR JPN)
+    if(region STREQUAL "USA")
+      set(dir "${ALBW_GENERATED_DIR}")
+    else()
+      set(dir "${ALBW_GENERATED_DIR_${region}}")
+    endif()
+    if(NOT dir)
+      continue()
+    endif()
+    string(TOLOWER ${region} key)
+    file(GLOB shards CONFIGURE_DEPENDS "${dir}/oot3d_whole_aot_shard_*.cpp")
+    add_library(albw_game_${key} OBJECT "${dir}/oot3d_whole_aot_generated.cpp" ${shards})
+    target_include_directories(albw_game_${key} PRIVATE "${dir}")
+    target_link_libraries(albw_game_${key} PRIVATE albw_ctr)
+    # Generated shards are huge (about 4 MB of C++ each).  Exact FP flags are
+    # mandatory; the optimisation level is ALBW_GENERATED_OPT.
+    target_compile_options(albw_game_${key} PRIVATE ${ALBW_GENERATED_OPT} ${ALBW_GUEST_FLAGS} -w)
+    target_sources(albw_game PRIVATE $<TARGET_OBJECTS:albw_game_${key}>)
+    target_compile_definitions(albw_game PRIVATE ALBW_REGION_${region})
+    message(STATUS "ALBW: ${region} game code from ${dir}")
+  endforeach()
 
   add_executable(albw-headless runtime/albw/headless_main.cpp
     runtime/albw/albw_session.cpp runtime/albw/albw_control.cpp runtime/albw/albw_rom.cpp runtime/albw/albw_romfs_patch.cpp runtime/albw/albw_text_patch.cpp runtime/albw/albw_keyboard.cpp

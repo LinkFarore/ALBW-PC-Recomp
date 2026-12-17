@@ -18,8 +18,7 @@ screen**.
 
 > **You need your own copy of the game.** This repository contains no game code or
 > assets, and the download is the program only: the game's graphics, sound, text and
-> models come from your own decrypted dump of the USA cartridge, which it reads on first
-> start.
+> models come from your own decrypted dump of the game, which it reads on first start.
 
 <p align="center">
   <img src="docs/images/after-field.png" alt="Playing on PC: widescreen, single-screen HUD" width="900">
@@ -79,8 +78,9 @@ screen**.
 ## Getting started
 
 1. **Download** the latest release from the [Releases page](https://github.com/LinkFarore/ALBW-PC-Recomp/releases/latest) and unzip it anywhere.
-2. **Add your dump**: copy your decrypted *A Link Between Worlds* (USA) `.3ds` or `.cci`
-   into the same folder (or the folder above it).
+2. **Add your dump**: copy your decrypted *A Link Between Worlds* `.3ds`, `.cci` or
+   `.cia` into the same folder (or the folder above it). Any region works: USA, Europe,
+   Japan or Korea.
 3. **Start `albw.exe`.** The first start takes a few seconds to prepare the game from
    your dump; the dump stays where it is and is read in place.
 4. *(Optional)* **Bring your saves**: put all four of `Save_0.bin`, `Save_1.bin`, `Save_2.bin` and
@@ -89,9 +89,12 @@ screen**.
    the `save` folder in `save-backups`.
 
 **Requirements:** Windows 10 or 11 (64-bit) and a graphics card with Vulkan 1.1 (most
-cards from 2016 on). Only the **USA** version is supported (the European, Japanese
-and Korean versions have their code laid out differently). The USA version has
-**English, French and Spanish** text: Esc → Game → *Game language*.
+cards from 2016 on).
+
+**Versions and languages:** the program works out which version your dump is and uses
+that. The USA version has English, French and Spanish; the European version English,
+French, German, Italian and Spanish (Esc → Game → *Game language*). The Japanese and
+Korean versions are in their own language. Saves work across versions.
 
 **Updating:** from 0.9.1 on, the game checks for a new release when it starts and tells
 you when there is one. Press **Esc → About → Download and install**, then **Restart
@@ -128,8 +131,8 @@ F1 changes the layout · F2 enhanced colour · F5 / F8 quick save / load · F11 
 ## Texture packs
 
 Put a pack in `load/textures/00040000000EC300/` next to `albw.exe` (the menu's
-**Texture packs** page opens the folder). Packs made for Azahar or Citra for the USA
-version work as they are. To make your own, turn on **Dump textures** and restart: the
+**Texture packs** page opens the folder; it's the same folder whichever version you
+play). Packs made for Azahar or Citra for the USA version work as they are. To make your own, turn on **Dump textures** and restart: the
 game writes every texture it uses to `dump/textures/00040000000EC300/`.
 
 ## Troubleshooting
@@ -139,8 +142,9 @@ game writes every texture it uses to `dump/textures/00040000000EC300/`.
   attach it.
 - **Something looks or behaves wrong.** Run **Run self-test.bat**: it plays through the
   main features by itself (on a copy of your saves) and writes `selftest/report.html`.
-- **"Put your decrypted dump in..."** The game didn't find a `.3ds`/`.cci` next to it or
-  in the folder above. It has to be decrypted, and the USA version.
+- **"Put your decrypted dump in..."** The game didn't find a `.3ds`, `.cci` or `.cia`
+  next to it or in the folder above. It has to be decrypted: an eShop `.cia` straight
+  from the 3DS is encrypted until GodMode9 decrypts it.
 - **Black screen or no window.** Update your graphics driver; the game needs Vulkan.
   `albw.exe --software` uses a (slow) software renderer as a last resort.
 

@@ -1,5 +1,7 @@
 // See albw_menu.h.
 #include "albw_menu.h"
+#include "albw_romfs_patch.h"
+#include "albw_region.h"
 #include "albw_update.h"
 
 #include <imgui.h>
@@ -316,17 +318,32 @@ void Menu::DrawGame() {
         ? Changed()
         : void();
     {
-        static const char* kCodes[] = {"en", "fr", "es"};
-        static const char* kNames[] = {"English", "Fran\xC3\xA7" "ais", "Espa\xC3\xB1" "ol"};
-        int language = 0;
-        for (int i = 0; i < 3; ++i)
-            if (mSettings.Language == kCodes[i]) language = i;
-        ImGui::SetNextItemWidth(w);
-        if (ImGui::Combo("Game language (next start)", &language, kNames, IM_ARRAYSIZE(kNames))) {
-            mSettings.Language = kCodes[language];
-            Changed();
+        // The languages the player's copy of the game has.
+        const auto& region = ActiveRegion();
+        std::vector<const LanguageName*> langs;
+        for (const auto& l : kLanguageNames)
+            if (region.Languages & (1U << static_cast<unsigned>(l.Language))) langs.push_back(&l);
+        if (langs.size() > 1) {
+            int language = -1;
+            for (size_t i = 0; i < langs.size(); ++i)
+                if (mSettings.Language == langs[i]->Code) language = int(i);
+            if (language < 0)  // not in this copy: the game shows its usual one
+                for (size_t i = 0; i < langs.size(); ++i)
+                    if (static_cast<unsigned>(langs[i]->Language) == region.DefaultLanguage) language = int(i);
+            ImGui::SetNextItemWidth(w);
+            if (ImGui::Combo("Game language (next start)", &language,
+                             [](void* data, int i) { return static_cast<const LanguageName**>(data)[i]->Name; },
+                             langs.data(), int(langs.size()))) {
+                mSettings.Language = langs[language]->Code;
+                Changed();
+            }
+            std::string help = std::string("The ") + region.Name + " version of the game has ";
+            for (size_t i = 0; i < langs.size(); ++i) {
+                if (i) help += i + 1 == langs.size() ? " and " : ", ";
+                help += kLanguageNamesEnglish(langs[i]->Language);
+            }
+            Help((help + " text.").c_str());
         }
-        Help("The USA version of the game has English, French and Spanish text.");
     }
 
     Heading("Save states");

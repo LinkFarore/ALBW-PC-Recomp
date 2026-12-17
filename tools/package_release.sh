@@ -13,7 +13,7 @@ stage=$out/$name
 rm -rf "$stage" && mkdir -p "$stage/licenses" "$stage/save"
 llvm-strip-18 -o "$stage/albw.exe" "$build/albw.exe"
 cp "$build/albw.exe" "$out/$name-unstripped.exe"   # keep: crash reports are read against it
-cp "$repo/config/albw-usa.process.json" "$stage/"
+cp "$repo/config/"albw-*.process.json "$stage/"
 sed 's/$/\r/' "$repo/packaging/README-windows.txt" > "$stage/README.txt"
 cp "$repo/LICENSE" "$stage/LICENSE.txt"
 cp "$repo/THIRD_PARTY_NOTICES.md" "$repo/CHANGELOG.md" "$stage/"

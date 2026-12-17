@@ -22,7 +22,7 @@
 #include <string>
 
 int main(int argc, char** argv) {
-    if (argc == 5 && !std::strcmp(argv[1], "--prepare")) {  // --prepare ROM TEMPLATE DATADIR
+    if (argc == 5 && !std::strcmp(argv[1], "--prepare")) {  // --prepare ROM TEMPLATE_DIR DATADIR
         const std::string error = albw::PrepareGameData(argv[2], argv[3], argv[4]);
         if (!error.empty()) std::fprintf(stderr, "%s\n", error.c_str());
         return error.empty() ? 0 : 1;

@@ -1,7 +1,7 @@
 // Widescreen: the game's 3D cameras see a 16:9 view.
 //
 // Every perspective camera in the game is an object whose vtable is
-// kPerspectiveCameraVtable; it keeps its aspect ratio (5:3 for the top
+// RegionInfo::PerspectiveCameraVtable; it keeps its aspect ratio (5:3 for the top
 // screen) at +0xAC and a "projection changed" flag at +0x04 (both set by the
 // game's SetPerspective, 0x0049840C, and the constructor, 0x00498564).  The
 // port finds those objects in the game's heap and changes 5:3 to 16:9, so

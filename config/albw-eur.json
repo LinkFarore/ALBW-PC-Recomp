@@ -1,0 +1,196 @@
+{
+ "title": "The Legend of Zelda: A Link Between Worlds (EUR)",
+ "title_id": "00040000000EC400",
+ "code_sha1": "2aeee593a695f2ce1196b844026567f227472f0b",
+ "base": "0x00100000",
+ "executable_size": "0x00593000",
+ "external_regions": [
+  {
+   "start": "0x00100054",
+   "end": "0x00100070"
+  },
+  {
+   "start": "0x00100078",
+   "end": "0x0010008A"
+  },
+  {
+   "start": "0x001000BC",
+   "end": "0x00100102"
+  },
+  {
+   "start": "0x00100118",
+   "end": "0x0010013A"
+  },
+  {
+   "start": "0x0010013C",
+   "end": "0x0010016E"
+  },
+  {
+   "start": "0x00100174",
+   "end": "0x001001D8"
+  },
+  {
+   "start": "0x001001E0",
+   "end": "0x0010023A"
+  },
+  {
+   "start": "0x0010023E",
+   "end": "0x0010024C"
+  },
+  {
+   "start": "0x00100254",
+   "end": "0x001002B2"
+  },
+  {
+   "start": "0x001002B6",
+   "end": "0x001002C4"
+  },
+  {
+   "start": "0x001002CC",
+   "end": "0x0010031E"
+  },
+  {
+   "start": "0x00100324",
+   "end": "0x0010033E"
+  },
+  {
+   "start": "0x00100340",
+   "end": "0x001003F6"
+  },
+  {
+   "start": "0x00100404",
+   "end": "0x0010046A"
+  },
+  {
+   "start": "0x0010046E",
+   "end": "0x00100474"
+  },
+  {
+   "start": "0x0010047C",
+   "end": "0x00100510"
+  },
+  {
+   "start": "0x0010051C",
+   "end": "0x0010054A"
+  },
+  {
+   "start": "0x00100554",
+   "end": "0x00100582"
+  },
+  {
+   "start": "0x00100584",
+   "end": "0x00100652"
+  },
+  {
+   "start": "0x00100658",
+   "end": "0x001006D0"
+  },
+  {
+   "start": "0x001006E0",
+   "end": "0x001006FA"
+  },
+  {
+   "start": "0x001006FC",
+   "end": "0x00100740"
+  },
+  {
+   "start": "0x00100744",
+   "end": "0x0010078C"
+  },
+  {
+   "start": "0x00100790",
+   "end": "0x00100830"
+  },
+  {
+   "start": "0x00100834",
+   "end": "0x00100922"
+  },
+  {
+   "start": "0x00100924",
+   "end": "0x0010093E"
+  },
+  {
+   "start": "0x00100950",
+   "end": "0x00100972"
+  },
+  {
+   "start": "0x0010097C",
+   "end": "0x00100992"
+  },
+  {
+   "start": "0x00100994",
+   "end": "0x00100A20"
+  },
+  {
+   "start": "0x00100A24",
+   "end": "0x00100AB0"
+  },
+  {
+   "start": "0x00100AB8",
+   "end": "0x00100AC4"
+  },
+  {
+   "start": "0x00300004",
+   "end": "0x0030007E"
+  },
+  {
+   "start": "0x003000AC",
+   "end": "0x0030015C"
+  },
+  {
+   "start": "0x00300348",
+   "end": "0x003004CC"
+  },
+  {
+   "start": "0x003004D0",
+   "end": "0x00300514"
+  },
+  {
+   "start": "0x00300568",
+   "end": "0x00300576"
+  },
+  {
+   "start": "0x00300836",
+   "end": "0x00300C3A"
+  },
+  {
+   "start": "0x00300E1C",
+   "end": "0x00300E46"
+  },
+  {
+   "start": "0x00300E4C",
+   "end": "0x00300E5C"
+  },
+  {
+   "start": "0x00301060",
+   "end": "0x003010A0"
+  }
+ ],
+ "noreturn_calls": [
+  {
+   "target": "0x00114D80",
+   "why": "panic/abort: callers place literal data straight after the BL"
+  }
+ ],
+ "excluded_roots": [
+  {
+   "entry": "0x00307A30",
+   "why": "data reached only as a branch target from misdecoded data"
+  },
+  {
+   "entry": "0x005FC96C",
+   "why": "data word that looks like a code pointer"
+  },
+  {
+   "entry": "0x00307A54",
+   "why": "data reached only as a branch target from misdecoded data (same data value in this region)"
+  },
+  {
+   "entry": "0x005FC994",
+   "why": "data word that looks like a code pointer (same data value in this region)"
+  }
+ ],
+ "external_regions_note": "Thumb code (armcc C runtime: printf formatting, errno, wide-char and array helpers). Ranges are Ghidra's TMode ranges from rickfay/albw-decomp, minus three 4-6 byte false positives inside ARM functions (0x3292B2, 0x610040, 0x656348). Run by runtime/albw/albw_thumb.cpp.",
+ "text_size": "0x005920F4",
+ "derived_from": "albw-usa.json via tools/region (function and region addresses mapped by code comparison)"
+}

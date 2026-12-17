@@ -2,6 +2,8 @@
 // anything missing or unreadable keeps its default.
 #include "albw_settings.h"
 
+#include "albw_romfs_patch.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -97,7 +99,7 @@ Settings LoadSettings(const std::filesystem::path& path) {
         Get(b, "full_play_coins", s.FullPlayCoins);
         Get(b, "check_for_updates", s.CheckForUpdates);
         Get(b, "language", s.Language);
-        if (s.Language != "fr" && s.Language != "es") s.Language = "en";
+        if (!IsLanguageCode(s.Language)) s.Language = "en";
         Get(b, "show_fps", s.ShowFps);
     }
     if (auto in = j.value("controls", Json::object()); in.is_object()) {

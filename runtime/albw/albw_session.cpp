@@ -1,5 +1,7 @@
 // See albw_session.h.
 #include "albw_session.h"
+
+#include "albw_region.h"
 #include "albw_utf8.h"
 
 #include "albw_interp.h"
@@ -64,6 +66,17 @@ Session::Session(const SessionOptions& options, const GpuFactory& makeGpu) {
     std::string error;
     mManifest = LoadNativeA32ProcessImageManifest(options.ManifestPath, &error);
     if (!mManifest) throw std::runtime_error("manifest: " + error);
+    // The region whose recompiled code matches this code.bin.
+    const RegionInfo* region = RegionForCodeSha256(mManifest->CodeBinSha256);
+    if (!region) throw std::runtime_error("this game data isn't from a version of A Link Between Worlds the port knows");
+    if (!SetActiveRegion(region->Region))
+        throw std::runtime_error(std::string("this build doesn't include the ") + region->Name +
+                                 " version of the game (it has: " + IncludedRegionNames() + ")");
+    std::fprintf(stderr, "[albw] %s version (%s)\n", region->Name, region->TitleId);
+    // A language this copy of the game doesn't have: its usual one.
+    GameLanguage language = options.Language;
+    if (!(region->Languages & (1U << static_cast<unsigned>(language))))
+        language = static_cast<GameLanguage>(region->DefaultLanguage);
     NativeA32CtrHostConfig config{
         mManifest->ResourceLimitValues, mManifest->ResourceCurrentValues,
         mManifest->LinearHeapBaseAddress, mManifest->LinearHeapSize,
@@ -72,8 +85,8 @@ Session::Session(const SessionOptions& options, const GpuFactory& makeGpu) {
     };
     config.SaveDataDirectory = options.SaveDir;
     config.AlbwExeFsDirectory = std::filesystem::absolute(options.ManifestPath).parent_path();
-    config.SystemRegion = 1;    // USA
-    config.SystemLanguage = static_cast<uint8_t>(options.Language);  // 1 English, 2 French, 5 Spanish
+    config.SystemRegion = region->SystemRegion;
+    config.SystemLanguage = static_cast<uint8_t>(language);
     config.RetainFullSvcHistory = options.TraceSvcs;
     config.AlbwKeyboard = options.Keyboard;
     {
@@ -84,7 +97,7 @@ Session::Session(const SessionOptions& options, const GpuFactory& makeGpu) {
         if (patcher->Open(mManifest->RomFsImagePath, mManifest->RomFsImageOffset, mManifest->RomFsImageSize,
                           &patchError)) {
             if (options.HudLayoutPatch) std::fprintf(stderr, "[albw] %s\n", AddHudLayoutPatches(*patcher).c_str());
-            if (options.TextPatch) std::fprintf(stderr, "[albw] %s\n", AddTextPatches(*patcher, options.Language).c_str());
+            if (options.TextPatch) std::fprintf(stderr, "[albw] %s\n", AddTextPatches(*patcher, language).c_str());
             if (patcher->PatchCount()) {
                 config.AlbwRomFsReadHook = [patcher](uint64_t offset, std::span<uint8_t> bytes) {
                     patcher->Apply(offset, bytes);
@@ -267,7 +280,7 @@ void Session::PrintThreads(FILE* out) {
         for (uint32_t off = 0; off < 0x400; off += 4) {
             uint32_t w = 0;
             if (!mProcess->Memory().Read32(s->r[13] + off, &w)) break;
-            if (w >= 0x00100000U && w < 0x00693000U) std::fprintf(out, " %08x", w);
+            if (w >= 0x00100000U && w < ActiveRegion().RodataStart) std::fprintf(out, " %08x", w);
         }
         std::fprintf(out, "\n");
     }

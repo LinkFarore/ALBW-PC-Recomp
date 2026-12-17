@@ -52,7 +52,47 @@ std::string AddHudLayoutPatches(RomFsPatcher& patcher);
 // Messages that talk about the Touch Screen, reworded for the PC (see
 // albw_text_patch.cpp).  Returns a line for the log.
 // The game languages the USA version has (the 3DS system language it reads).
-enum class GameLanguage { English = 1, French = 2, Spanish = 5 };
+// The 3DS system language codes the game reads.  Which ones a copy of the game
+// has depends on its region (RegionInfo::Languages).
+enum class GameLanguage { Japanese = 0, English = 1, French = 2, German = 3, Italian = 4, Spanish = 5, Korean = 7 };
+
+// Settings codes ("en") and names (in the language itself, UTF-8).
+struct LanguageName {
+    GameLanguage Language;
+    const char* Code;
+    const char* Name;
+};
+inline constexpr LanguageName kLanguageNames[] = {
+    {GameLanguage::English, "en", "English"},
+    {GameLanguage::French, "fr", "Fran\xC3\xA7" "ais"},
+    {GameLanguage::German, "de", "Deutsch"},
+    {GameLanguage::Italian, "it", "Italiano"},
+    {GameLanguage::Spanish, "es", "Espa\xC3\xB1" "ol"},
+    {GameLanguage::Japanese, "ja", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E"},
+    {GameLanguage::Korean, "ko", "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4"},
+};
+inline const char* kLanguageNamesEnglish(GameLanguage language) {
+    switch (language) {
+    case GameLanguage::Japanese: return "Japanese";
+    case GameLanguage::English: return "English";
+    case GameLanguage::French: return "French";
+    case GameLanguage::German: return "German";
+    case GameLanguage::Italian: return "Italian";
+    case GameLanguage::Spanish: return "Spanish";
+    case GameLanguage::Korean: return "Korean";
+    }
+    return "?";
+}
+inline GameLanguage LanguageFromCode(const std::string& code) {
+    for (const auto& l : kLanguageNames)
+        if (code == l.Code) return l.Language;
+    return GameLanguage::English;
+}
+inline bool IsLanguageCode(const std::string& code) {
+    for (const auto& l : kLanguageNames)
+        if (code == l.Code) return true;
+    return false;
+}
 std::string AddTextPatches(RomFsPatcher& patcher, GameLanguage language = GameLanguage::English);
 
 }  // namespace albw

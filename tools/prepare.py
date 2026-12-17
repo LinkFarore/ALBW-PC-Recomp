@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""Prepare everything the build needs from a decrypted ALBW (USA) dump.
+"""Prepare everything the build needs from a decrypted ALBW dump.
 
-    python3 tools/prepare.py GAME.cci WORKDIR [--shards 128]
+    python3 tools/prepare.py GAME.cci WORKDIR [--region usa|eur|kor|jpn] [--suffix S] [--shards 128]
+
+--region picks config/albw-<region>.json (default usa).  Other regions' function
+tables (config/albw-<region>.functions.csv) are mapped from the USA one by
+tools/region/.  --suffix renames the generated code's symbols so several
+regions can be linked into one program (the multi-region build uses the region
+name).
 
 Produces, under WORKDIR (all derived from your own dump; never commit them):
     extract/        code.bin, exheader.bin, romfs.bin, process_manifest.json
@@ -20,6 +26,7 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import re
 import struct
 import subprocess
@@ -29,9 +36,22 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tools" / "recomp"))
 
-EXPECTED_CODE_SHA1 = "e6ab7d66ee62e879248b0660aaf38d22202e604b"
 TEXT_BASE = 0x00100000
-TEXT_SIZE_FIELD = 0x593000
+REGION = "usa"
+CFG: dict = {}
+
+
+def load_region(region: str) -> None:
+    """Point the recompiler (and its subprocesses) at the region's config."""
+    global REGION, CFG
+    REGION = region
+    path = REPO / "config" / f"albw-{region}.json"
+    os.environ["ALBW_RECOMP_CONFIG"] = str(path)
+    CFG = json.loads(path.read_text(encoding="utf-8"))
+
+
+def text_size() -> int:
+    return int(CFG.get("text_size", "0x0059211C"), 16)
 
 
 def run(argv: list[str]) -> None:
@@ -64,8 +84,8 @@ def fetch(ext: Path, repo: str) -> Path:
 def extract(rom: Path, out: Path) -> None:
     run([sys.executable, str(REPO / "tools/intake/intake.py"), str(rom), str(out)])
     code = (out / "code.bin").read_bytes()
-    if hashlib.sha1(code).hexdigest() != EXPECTED_CODE_SHA1:
-        sys.exit("code.bin does not match ALBW USA; only that version is supported")
+    if hashlib.sha1(code).hexdigest() != CFG["code_sha1"]:
+        sys.exit(f"code.bin does not match {CFG['title']}")
     # Raw NCCH RomFS (the runtime reads files straight out of it).
     with rom.open("rb") as f:
         hdr = f.read(0x200)
@@ -89,11 +109,13 @@ def extract(rom: Path, out: Path) -> None:
 
 
 def inventory(ext: Path, out: Path) -> None:
+    if REGION != "usa":
+        return region_inventory(out)
     ai = fetch(ext, "7akeem0/albw-decomp-ai")
     gh = fetch(ext, "rickfay/albw-decomp")
     table = json.loads((ai / "funcs.json").read_text())
     starts = sorted(set(table["starts"]))
-    text_end = TEXT_BASE + 5841180
+    text_end = TEXT_BASE + text_size()
     names: dict[int, str] = {}
     for line in (ai / "shared/symbols.jsonl").read_text().splitlines():
         j = json.loads(line)
@@ -106,6 +128,24 @@ def inventory(ext: Path, out: Path) -> None:
     # ARM functions reached only from Thumb code (BLX #imm out of the
     # interpreted C runtime) are missing from the function table.
     starts = sorted(set(starts) | thumb_blx_targets(Path(out).parent / "extract" / "code.bin"))
+    with (out / "inventory.csv").open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["entry", "size", "name"])
+        for i, s in enumerate(starts):
+            e = min(starts[i + 1] if i + 1 < len(starts) else text_end, text_end)
+            if e <= s:
+                continue
+            nm = re.sub(r"[^A-Za-z0-9_]", "_", names.get(s, ""))[:60] or f"sub_{s:08X}"
+            w.writerow([f"0x{s:08X}", e - s, nm])
+    (out / "boundary.csv").write_text("entry\n")
+
+
+def region_inventory(out: Path) -> None:
+    """Another region: function starts and names mapped from the USA table."""
+    rows = list(csv.DictReader((REPO / "config" / f"albw-{REGION}.functions.csv").open()))
+    names = {int(r["entry"], 16): r["name"] for r in rows}
+    starts = sorted(set(names) | thumb_blx_targets(Path(out).parent / "extract" / "code.bin"))
+    text_end = TEXT_BASE + text_size()
     with (out / "inventory.csv").open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["entry", "size", "name"])
@@ -135,13 +175,16 @@ def thumb_blx_targets(code_path: Path) -> set[int]:
 
 def program(extract_dir: Path, out: Path) -> None:
     code = (extract_dir / "code.bin").read_bytes()
+    # The program cache doesn't know the region config; always rebuild it.
+    for stale in (out / "aot_program.json", out / "aot_program.json.stamp.json"):
+        stale.unlink(missing_ok=True)
     (out / "observed_sites.json").write_text(json.dumps({
         "format": "oot3d_whole_aot_observed_sites_v1",
         "code_sha256": hashlib.sha256(code).hexdigest(), "sites": []}))
     run([sys.executable, str(REPO / "tools/recomp/whole_aot_program.py"),
          "--code", str(extract_dir / "code.bin"), "--inventory", str(out / "inventory.csv"),
          "--boundary-audit", str(out / "boundary.csv"), "--output", str(out / "aot_program.json"),
-         "--base", hex(TEXT_BASE), "--executable-size", hex(TEXT_SIZE_FIELD),
+         "--base", hex(TEXT_BASE), "--executable-size", CFG["executable_size"],
          "--observed-sites", str(out / "observed_sites.json")])
     prog = json.loads((out / "aot_program.json").read_text())
     open_cfg = [f for f in prog["functions"] if not f["closed_static_cfg"]]
@@ -171,10 +214,26 @@ def selection(out: Path) -> None:
     (out / "selection.json").write_text(json.dumps(sel))
 
 
-def generate(extract_dir: Path, recomp: Path, out: Path, shards: int) -> None:
+def generate(extract_dir: Path, recomp: Path, out: Path, shards: int, suffix: str) -> None:
     from whole_aot_cpp import generate as gen
     gen(recomp / "aot_program.json", recomp / "selection.json", extract_dir / "code.bin", out,
         shard_count=shards, shard_strategy="stable")
+    if suffix:
+        rename_symbols(out, suffix)
+
+
+# Symbols the generated code defines outside its own namespace, and the namespace.
+RENAMES = ("ExecuteOot3dWholeAotFunction", "Oot3dWholeAotEntryPoints", "GeneratedWholeAot")
+
+
+def rename_symbols(out: Path, suffix: str) -> None:
+    """Give one region's generated code its own names (several regions link into one program)."""
+    pattern = re.compile(r"\b(" + "|".join(RENAMES) + r")\b")
+    for path in sorted(out.glob("oot3d_whole_aot_*")):
+        text = path.read_text(encoding="utf-8")
+        new = pattern.sub(lambda m: f"{m.group(1)}_{suffix}", text)
+        if new != text:
+            path.write_text(new, encoding="utf-8")
 
 
 def main() -> int:
@@ -182,7 +241,10 @@ def main() -> int:
     ap.add_argument("rom", type=Path)
     ap.add_argument("work", type=Path)
     ap.add_argument("--shards", type=int, default=128)
+    ap.add_argument("--region", default="usa", choices=("usa", "eur", "kor", "jpn"))
+    ap.add_argument("--suffix", default="")
     args = ap.parse_args()
+    load_region(args.region)
     ext, ex, rc, gen = (args.work / d for d in ("ext", "extract", "recomp", "generated"))
     for d in (ext, ex, rc):
         d.mkdir(parents=True, exist_ok=True)
@@ -190,7 +252,7 @@ def main() -> int:
     inventory(ext, rc)
     program(ex, rc)
     selection(rc)
-    generate(ex, rc, gen, args.shards)
+    generate(ex, rc, gen, args.shards, args.suffix)
     print(f"\nDone. Configure with -DALBW_GENERATED_DIR={gen.resolve()}")
     return 0
 

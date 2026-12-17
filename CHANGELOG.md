@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.4 (2026-12-17)
+
+- **Every version of the game works:** European (CTR-P-BZLP), Japanese (BZLJ) and Korean
+  (BZLK) as well as USA. The program finds the version from your dump; there's still one
+  download for everyone. The European version has five languages: English, French,
+  German, Italian and Spanish (Esc → Game → *Game language*). The messages about the Touch
+  Screen are reworded in all of them, Japanese and Korean too.
+- **Saves work across versions**: the same `save` folder serves all four, so a USA save
+  carries on in the European version (for its German or Italian text, say).
+- **Decrypted .cia files** work as well as .3ds/.cci dumps. An encrypted .cia (as the
+  eShop sends it) gets a message saying to decrypt it first.
+
 ## 0.9.3 (2026-12-13)
 
 - **French and Spanish:** the USA version has both, and Esc → Game → *Game language*

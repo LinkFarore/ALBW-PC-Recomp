@@ -1,17 +1,23 @@
 # Building ALBW PC Recomp
 
-You need your own decrypted dump of the game (USA) to build: the build recompiles its code.
+You need your own decrypted dump of the game to build: the build recompiles its code.
 Nothing made from it may be committed or shared outside a release build.
+
+The program can carry the code of several of the game's regions at once (USA,
+European, Korean, Japanese) and uses the one that matches the player's dump. Each
+region you want in a build needs that region's dump.
 
 ## How it works
 
-1. **Intake.** The game reads a decrypted `.3ds`/`.cci` on first run
-   (`runtime/albw/albw_rom.cpp`), extracts `code.bin` and the icon, and writes a
-   process manifest. No console keys are used or accepted. `tools/intake/intake.py`
+1. **Intake.** The game reads a decrypted `.3ds`/`.cci` (or decrypted `.cia`) on
+   first run (`runtime/albw/albw_rom.cpp`), works out its region from the product
+   code, extracts `code.bin` and the icon, and writes a process manifest from that
+   region's template (`config/albw-<region>.process.json`). No console keys are
+   used or accepted. `tools/intake/intake.py`
    does the same for development, and also unpacks the RomFS.
 2. **Recompiler** (`tools/recomp/`). It translates every ARM function in `code.bin`
    (about 26,000) into C++ with whole-program control-flow recovery. The recompiler
-   comes from TriAevum (see below) and is driven by `config/albw-usa.json`.
+   comes from TriAevum (see below) and is driven by `config/albw-<region>.json`.
    - A small part of the game is left untranslated: 39 Thumb ranges of the C runtime.
      They run on the port's own Thumb interpreter (`runtime/albw/albw_thumb.cpp`).
 3. **Runtime** (`runtime/`). It stands in for the 3DS:
@@ -23,6 +29,24 @@ Nothing made from it may be committed or shared outside a release build.
 4. **Presentation** (`runtime/albw/albw_layout.cpp`, `albw_main.cpp`). The window,
    input, audio output and the single-screen layout. Design notes are in
    `docs/single-screen-design.md`.
+
+## Other regions
+
+The function table the recompiler starts from (7akeem0/albw-decomp-ai) is for
+the USA version. `tools/region/` carries it over to another region by comparing
+the two programs:
+
+1. `map_functions.py` lines the two `code.bin`s up (branch offsets and pointers
+   masked out) and finds each USA function in the other region.
+2. `make_region_config.py` writes `config/albw-<region>.json` and
+   `config/albw-<region>.functions.csv` (addresses and names only) and lists
+   anything it had to work out another way.
+3. `translate.py` finds the other region's address for the few game addresses
+   the port reads (`runtime/albw/albw_region.cpp`).
+4. `make_process_template.py` makes `config/albw-<region>.process.json`, and
+   `gen_region_tables.py` writes `runtime/albw/albw_region_tables.inc`.
+
+Then `tools/prepare.py DUMP WORK --region <region> --suffix <region>` recompiles it.
 
 ## Tools for development
 
@@ -40,8 +64,10 @@ Nothing made from it may be committed or shared outside a release build.
 Linux (development):
 
 ```
-python3 tools/prepare.py game.cci work         # extract + recompile into work/generated
+python3 tools/prepare.py usa.cci work --region usa --suffix usa   # into work/generated
+python3 tools/prepare.py eur.cci work-eur --region eur --suffix eur  # optional, likewise kor/jpn
 cmake -S . -B build -G Ninja -DALBW_GENERATED_DIR=work/generated \
+  -DALBW_GENERATED_DIR_EUR=work-eur/generated \
   -DAZAHAR_BUILD_DIR=/path/to/azahar/build -DALBW_AZAHAR_LIBRETRO=OFF \
   -DALBW_ENABLE_VULKAN=ON -DALBW_BUILD_GAME=ON -DSDL2_DIR=/path/to/SDL2/lib/cmake/SDL2
 ninja -C build albw albw-headless

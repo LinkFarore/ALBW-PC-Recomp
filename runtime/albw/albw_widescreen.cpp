@@ -1,6 +1,8 @@
 // See albw_widescreen.h.
 #include "albw_widescreen.h"
 
+#include "albw_region.h"
+
 #include "oot3d_native_a32_memory.h"
 
 #include <algorithm>
@@ -14,12 +16,10 @@ namespace albw {
 
 namespace {
 
-constexpr uint32_t kPerspectiveCameraVtable = 0x006F6FFC;
 constexpr uint32_t kCameraDirty = 0x04;    // u8, 1: rebuild the projection
 constexpr uint32_t kCameraAspect = 0xAC;   // f32
 constexpr uint32_t kHeapBase = 0x14000000; // the linear heap, where the game's heap lives
 constexpr uint32_t kHeapSize = 0x04000000;
-constexpr uint32_t kSceneGlobal = 0x007142C8;
 constexpr uint32_t kChunk = 0x00100000;    // the background search reads 1 MB a frame
 constexpr float kNative = 400.0f / 240.0f;
 
@@ -32,7 +32,7 @@ float Widescreen::Stretch() const { return mActive && mAspect > 0 ? mAspect / kN
 bool Widescreen::IsCamera(const uint8_t* p) const {
     uint32_t word;
     std::memcpy(&word, p, 4);
-    if (word != kPerspectiveCameraVtable) return false;
+    if (word != ActiveRegion().PerspectiveCameraVtable) return false;
     float aspect;
     std::memcpy(&aspect, p + kCameraAspect, 4);
     return Near(aspect, kNative) || (mApplied > 0 && Near(aspect, mApplied));
@@ -89,7 +89,7 @@ void Widescreen::ScanStep(Oot3dNativeGame::NativeA32Memory& memory) {
 bool Widescreen::Frame(Oot3dNativeGame::NativeA32Memory& memory, bool field) {
     const bool want = mAspect > 0 && field;
     uint32_t scene = 0;
-    memory.Read32(kSceneGlobal, &scene);
+    if (ActiveRegion().SceneGlobal) memory.Read32(ActiveRegion().SceneGlobal, &scene);
     if (want || mApplied > 0) {
         if (scene != mScene) {
             // A new scene: find its cameras at once (the screen is changing
@@ -111,7 +111,7 @@ bool Widescreen::Frame(Oot3dNativeGame::NativeA32Memory& memory, bool field) {
     const float target = want ? mAspect : kNative;
     for (uint32_t camera : mCameras) {
         uint32_t vtable = 0, bits = 0;
-        if (!memory.Read32(camera, &vtable) || vtable != kPerspectiveCameraVtable) continue;
+        if (!memory.Read32(camera, &vtable) || vtable != ActiveRegion().PerspectiveCameraVtable) continue;
         if (!memory.Read32(camera + kCameraAspect, &bits)) continue;
         const float aspect = std::bit_cast<float>(bits);
         if (Near(aspect, target)) continue;

@@ -1,5 +1,7 @@
 // First-run preparation from the player's own ROM: see albw_rom.h.
 #include "albw_rom.h"
+
+#include "albw_region.h"
 #include "albw_utf8.h"
 
 #include <nlohmann/json.hpp>
@@ -89,22 +91,46 @@ std::string CheckGameData(const std::filesystem::path& dataDir, std::string* dum
     return {};
 }
 
-std::string PrepareGameData(const std::filesystem::path& rom, const std::filesystem::path& templatePath,
+std::string PrepareGameData(const std::filesystem::path& rom, const std::filesystem::path& templateDir,
                             const std::filesystem::path& dataDir) {
     namespace fs = std::filesystem;
     std::ifstream f(rom, std::ios::binary);
     if (!f) return "can't open " + rom.string();
+    // A cartridge dump (.3ds/.cci: NCSD) or an installable title (.cia) holding
+    // the game's NCCH partition; either way the game is read from the file in place.
     uint8_t ncsd[0x200];
-    if (!ReadAt(f, 0, ncsd, sizeof ncsd) || std::memcmp(ncsd + 0x100, "NCSD", 4) != 0)
-        return rom.filename().string() + " is not a 3DS cartridge dump (.3ds/.cci)";
-    const uint64_t base = U32(ncsd + 0x120) * kMediaUnit;
+    if (!ReadAt(f, 0, ncsd, sizeof ncsd)) return "can't read " + rom.filename().string();
+    uint64_t base = 0, partitionSize = 0;
+    if (std::memcmp(ncsd + 0x100, "NCSD", 4) == 0) {
+        base = U32(ncsd + 0x120) * kMediaUnit;
+        partitionSize = uint64_t(U32(ncsd + 0x124)) * kMediaUnit;
+    } else if (U32(ncsd) == 0x2020) {
+        // CIA: header, certificates, ticket, TMD, then the contents (each section 64-byte aligned).
+        const auto align = [](uint64_t x) { return (x + 63) & ~uint64_t(63); };
+        const uint64_t certs = U32(ncsd + 0x08), ticket = U32(ncsd + 0x0C), tmd = U32(ncsd + 0x10);
+        const uint64_t tmdAt = align(0x2020) + align(certs) + align(ticket);
+        base = tmdAt + align(tmd);
+        // The TMD's first content record: encrypted (type bit 0) and size.
+        uint8_t sigType[4];
+        if (!ReadAt(f, tmdAt, sigType, 4)) return "can't read the .cia";
+        const uint32_t type = uint32_t(sigType[0]) << 24 | sigType[1] << 16 | sigType[2] << 8 | sigType[3];
+        const uint64_t sig = type == 0x10003 ? 0x200 + 0x3C : type == 0x10004 ? 0x100 + 0x3C : 0x3C + 0x40;
+        uint8_t record[0x30];
+        if (!ReadAt(f, tmdAt + 4 + sig + 0xC4 + 64 * 0x24, record, sizeof record)) return "can't read the .cia";
+        if (record[7] & 1)
+            return "the .cia is encrypted (as the eShop sends it). Decrypt it first, e.g. with GodMode9 on a 3DS "
+                   "(\"Decrypt file\"), and use the decrypted file";
+        for (int i = 8; i < 16; ++i) partitionSize = partitionSize << 8 | record[i];
+    } else {
+        return rom.filename().string() + " is not a 3DS game dump (.3ds, .cci or a decrypted .cia)";
+    }
     uint8_t ncch[0x200];
     {
         // A dump cut short (a failed copy or download) passes every header check
         // and then fails deep in the game: compare its size with the partition's.
         std::error_code ec;
         const uint64_t have = fs::file_size(rom, ec);
-        const uint64_t need = base + uint64_t(U32(ncsd + 0x124)) * kMediaUnit;
+        const uint64_t need = base + partitionSize;
         if (!ec && have < need)
             return "the dump is incomplete: the file is " + std::to_string(have >> 20) + " MB, but the game in it needs " +
                    std::to_string(need >> 20) + " MB. Copy or dump it again.";
@@ -112,19 +138,16 @@ std::string PrepareGameData(const std::filesystem::path& rom, const std::filesys
     if (!ReadAt(f, base, ncch, sizeof ncch) || std::memcmp(ncch + 0x100, "NCCH", 4) != 0)
         return "the dump has no game partition";
     if ((ncch[0x18F] & 4) == 0)
-        return "the dump is encrypted; make a decrypted dump of your cartridge (e.g. with GodMode9) and try again";
-    if (std::memcmp(ncch + 0x150, "CTR-P-BZL", 9) == 0 && ncch[0x159] != 'E') {
-        // Another region's A Link Between Worlds: its program code is laid out
-        // differently, and the port is built from the USA version's.
-        const char r = static_cast<char>(ncch[0x159]);
-        const char* region = r == 'P' ? "European" : r == 'J' ? "Japanese" : r == 'K' ? "Korean" : "a non-USA";
-        return std::string("this is the ") + region +
-               " version of A Link Between Worlds. The port only works with the USA version "
-               "(CTR-P-BZLE) for now. The USA version has English, French and Spanish text "
-               "(Esc > Game > Game language).";
-    }
-    if (std::memcmp(ncch + 0x150, "CTR-P-BZLE", 10) != 0)
-        return "this isn't A Link Between Worlds (USA, CTR-P-BZLE)";
+        return "the dump is encrypted; make a decrypted dump (e.g. with GodMode9) and try again";
+    if (std::memcmp(ncch + 0x150, "CTR-P-BZL", 9) != 0)
+        return "this isn't A Link Between Worlds (its product code isn't CTR-P-BZLx)";
+    const RegionInfo* region = RegionForProductLetter(static_cast<char>(ncch[0x159]));
+    if (!region) return "this is a version of A Link Between Worlds the port doesn't know";
+    if (!RegionIncluded(region->Region))
+        return std::string("this is the ") + region->Name +
+               " version of A Link Between Worlds, which this build doesn't include yet. It works with: " +
+               IncludedRegionNames() + ".";
+    const auto templatePath = templateDir / (std::string("albw-") + region->Key + ".process.json");
 
     uint8_t exheader[0x400];
     if (!ReadAt(f, base + 0x200, exheader, sizeof exheader)) return "can't read the extended header";

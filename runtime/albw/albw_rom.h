@@ -15,7 +15,7 @@ namespace albw {
 std::string CheckGameData(const std::filesystem::path& dataDir, std::string* dumpPath = nullptr);
 
 // Returns an empty string on success, or a message for the player.
-std::string PrepareGameData(const std::filesystem::path& rom, const std::filesystem::path& templatePath,
+std::string PrepareGameData(const std::filesystem::path& rom, const std::filesystem::path& templateDir,
                             const std::filesystem::path& dataDir);
 
 }  // namespace albw
