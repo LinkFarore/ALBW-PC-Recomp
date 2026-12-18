@@ -49,6 +49,9 @@ public:
                                               bool gameUi, LayoutState& layout, bool wholeScreenShown);
     // The pointer brought the touch screen up (and will put it away again).
     bool ShowingForPointer() const { return mShownForPointer; }
+    // A scripted tap at `spot` (the pause menu opens the game's screens so).
+    void Tap(TouchSpot spot) { StartTap(spot); }
+    bool Tapping() const { return mTapFrames > 0; }
 
 private:
     void StartTap(TouchSpot spot);

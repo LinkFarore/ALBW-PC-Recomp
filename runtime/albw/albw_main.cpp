@@ -36,6 +36,7 @@
 #include "albw_session.h"
 #include "albw_settings.h"
 #include "albw_touch.h"
+#include "albw_pause.h"
 #include "albw_widescreen.h"
 
 #include <SDL.h>
@@ -287,6 +288,7 @@ int main(int argc, char** argv) {
     // version has English, French and Spanish, the European one also German
     // and Italian; a language the player's copy lacks falls back to its usual one.
     options.Language = albw::LanguageFromCode(settings.Language);
+    options.Font = static_cast<albw::TextFont>(settings.TextFont);
     // Play Coins (Hint Ghosts): the 3DS counts steps; here they're kept full.
     if (settings.FullPlayCoins) {
         const fs::path dir = fs::path(options.SaveDir).parent_path() / "extdata_f000000b";
@@ -563,6 +565,13 @@ int main(int argc, char** argv) {
         auto followGame = [&]() {
             ui = albw::ProbeUi(game.Process().Memory());
             // Widescreen while the 3D field is on the top screen.
+            static uint32_t stateLoads = 0;
+            bool justLoaded = false;
+            if (game.StateLoads() != stateLoads) {
+                stateLoads = game.StateLoads();
+                widescreen.StateLoaded();
+                justLoaded = true;
+            }
             layout.TopStretch = widescreen.Frame(game.Process().Memory(), ui.Context == albw::UiContext::Field)
                                     ? widescreen.Stretch()
                                     : 1.0f;
@@ -579,6 +588,12 @@ int main(int argc, char** argv) {
             static albw::UiContext pending = albw::UiContext::Field;
             static int pendingFrames = 0;
             if (context == layout.Context) {
+                pendingFrames = 0;
+            } else if (justLoaded && context != albw::UiContext::Unknown) {
+                // A loaded state is already where it is: take its layout at
+                // once (waiting showed the old layout over the new picture).
+                layout.Context = context;
+                layout.UserToggle = false;
                 pendingFrames = 0;
             } else {
                 if (context != pending) pending = context, pendingFrames = 0;
@@ -598,6 +613,7 @@ int main(int argc, char** argv) {
             }
             if (haveThumb && !layout.TouchOverlay()) {
                 auto target = albw::MeasureHud(thumb);
+                if (ui.Mode != 13) target.Bell = 0;  // only mode 13 has Irene's bell
                 if (ui.MessageOpen) target.Rupees = target.Map = 0;  // make way for the message window
                 albw::FadeHud(layout.Hud, target, 0.125f);
             }
@@ -607,7 +623,23 @@ int main(int argc, char** argv) {
         SDL_GameController* pad = nullptr;
         bool mouseDown = false;
         albw::TouchInput touchInput;
+        // The pause menu (Start in the field, single-screen layout).
+        albw::PauseMenu pause;
+        bool pauseHold = false, touchedLastFrame = false;
+        {
+            albw::PauseMenu::Hooks ph;
+            ph.SaveState = [&](int slot) {
+                std::error_code ec;
+                fs::create_directories(statesDir, ec);
+                return game.SaveState(statePath(slot).string());
+            };
+            ph.LoadState = [&](int slot) { return game.LoadState(statePath(slot).string()); };
+            ph.HasState = [&](int slot) { return fs::exists(statePath(slot)); };
+            ph.Notify = [&](const std::string& text) { menu.Notify(text); };
+            pause.SetHooks(std::move(ph));
+        }
         albw::ActionSet previous;
+        std::optional<std::pair<float, float>> testClick;  // control mode's `click`
         bool holdGameUntilReleased = false;  // after the menu closes, until the buttons that closed it are up
         bool capturedLastFrame = false;      // a key was being bound (its press ends that, not more)
         // Actions for one frame: the port's own (edges), then the game's input.
@@ -664,6 +696,11 @@ int main(int argc, char** argv) {
                 menu.Notify(error.empty() ? "State loaded (slot 1)" : error);
             }
 
+            // The pause menu takes Start in the field (and its own buttons while open).
+            pauseHold = pause.Update(pressed, held, ui, settings.Layout == albw::LayoutKind::Single, touchedLastFrame,
+                                     touchInput);
+            pause.Apply(layout);
+
             // The game's buttons.
             uint32_t buttons = GameButtons(held);
             if (holdGameUntilReleased) {
@@ -688,7 +725,11 @@ int main(int argc, char** argv) {
 
             // Touch: shortcuts, the controller's pointer, the mouse.
             std::optional<std::pair<int, int>> mouse;
-            if (mouseDown && !(menuReady && ImGui::GetIO().WantCaptureMouse)) {
+            if (testClick) {  // control mode: a click at window pixels (tests)
+                if (auto t = albw::WindowToTouch(albw::ComputeLayout(layout, drawW, drawH), testClick->first,
+                                                 testClick->second))
+                    mouse = *t;
+            } else if (mouseDown && !(menuReady && ImGui::GetIO().WantCaptureMouse)) {
                 int mx = 0, my = 0, ww = 0, wh = 0;
                 SDL_GetMouseState(&mx, &my);
                 SDL_GetWindowSize(window, &ww, &wh);
@@ -697,6 +738,7 @@ int main(int argc, char** argv) {
             }
             const bool whole = albw::WholeTouchScreenShown(albw::ComputeLayout(layout, drawW, drawH));
             const auto touch = touchInput.Update(held, rx, ry, mouse, ui.Mode, ui.Context != albw::UiContext::Unknown, layout, whole);
+            touchedLastFrame = mouse.has_value() || (touch.has_value() && !touchInput.Tapping());
             in.TouchPressed = touch.has_value();
             if (touch) {
                 in.TouchX = static_cast<uint16_t>(touch->first);
@@ -722,6 +764,7 @@ int main(int argc, char** argv) {
             status.HaveController = pad != nullptr;
             if (pad) status.ControllerName = SDL_GameControllerName(pad) ? SDL_GameControllerName(pad) : "Controller";
             menu.Draw(status);
+            if (!menu.IsOpen()) pause.Draw(menu.PauseFont(), ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y);
             ImGui::Render();
         };
 
@@ -745,7 +788,7 @@ int main(int argc, char** argv) {
                     handleInput(held, rx, ry, false);
                     buildUi();
                     pushLayout();
-                    if (menuReady && menu.IsOpen() && settings.PauseInMenu) game.Gpu().Redraw();
+                    if ((menuReady && menu.IsOpen() && settings.PauseInMenu) || pauseHold) game.Gpu().Redraw();
                     else game.Frame();
                     game.TakeAudio();
                     followGame();
@@ -791,7 +834,13 @@ int main(int argc, char** argv) {
                     args >> n;
                     for (int i = 0; i < n && game.Alive(); ++i) {
                         pumpWindow();
-                        game.Frame();
+                        // The pause menu runs on the input path (its taps, its waits);
+                        // otherwise the raw `hold` / `stick` inputs stay as set.
+                        if (pause.IsOpen()) handleInput({}, 0, 0, false);
+                        buildUi();
+                        pushLayout();
+                        if (pauseHold) game.Gpu().Redraw();
+                        else game.Frame();
                         game.TakeAudio();
                         followGame();
                         pushLayout();
@@ -812,6 +861,19 @@ int main(int argc, char** argv) {
                     }
                     stepFrames(n, held, 0, 0);
                     std::printf("ok\n");
+                    return true;
+                }
+                if (cmd == "click") {  // click X Y N: the mouse held at window pixel (X, Y) for N frames
+                    float x = 0, y = 0;
+                    int n = 8;
+                    args >> x >> y >> n;
+                    testClick = std::pair{x, y};
+                    const auto t = albw::WindowToTouch(albw::ComputeLayout(layout, drawW, drawH), x, y);
+                    stepFrames(n - 1, albw::ActionSet{}, 0, 0);
+                    testClick.reset();
+                    stepFrames(1, albw::ActionSet{}, 0, 0);  // the release
+                    if (t) std::printf("ok touch %d %d\n", t->first, t->second);
+                    else std::printf("ok nothing there (window %dx%d)\n", drawW, drawH);
                     return true;
                 }
                 if (cmd == "rstick") {  // rstick X Y N [tap]: the right stick for N frames, optionally touching
@@ -1016,7 +1078,7 @@ int main(int argc, char** argv) {
             if (wasOpen && !menu.IsOpen()) holdGameUntilReleased = true;
             pushLayout();
 
-            const bool paused = menuReady && menu.IsOpen() && settings.PauseInMenu;
+            const bool paused = (menuReady && menu.IsOpen() && settings.PauseInMenu) || pauseHold;
             if (audio && paused != audioPaused) {
                 SDL_PauseAudioDevice(audio, paused ? 1 : 0);
                 audioPaused = paused;

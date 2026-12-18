@@ -32,6 +32,10 @@ public:
     bool Frame(Oot3dNativeGame::NativeA32Memory& memory, bool field);
     // The top screen's horizontal stretch for the presenter (1: none).
     float Stretch() const;
+    // A savestate was loaded: its cameras may have been widened by another
+    // run (or with widescreen on, if it's off now), so they're looked for
+    // again at once, 16:9 ones included, and set to what's wanted now.
+    void StateLoaded();
     size_t CameraCount() const { return mCameras.size(); }
 
 private:

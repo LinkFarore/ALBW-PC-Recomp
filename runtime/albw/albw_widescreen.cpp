@@ -22,6 +22,7 @@ constexpr uint32_t kHeapBase = 0x14000000; // the linear heap, where the game's 
 constexpr uint32_t kHeapSize = 0x04000000;
 constexpr uint32_t kChunk = 0x00100000;    // the background search reads 1 MB a frame
 constexpr float kNative = 400.0f / 240.0f;
+constexpr float kWide = 16.0f / 9.0f;  // what SetAspect is given when widescreen is on
 
 bool Near(float a, float b) { return std::fabs(a - b) < 0.002f; }
 
@@ -57,6 +58,17 @@ void Widescreen::Search(const uint8_t* heap, uint32_t from, uint32_t to, std::ve
     to = std::min(to, mHeapSize - (kCameraAspect + 4));
     for (uint32_t off = from; off < to; off += 4)
         if (IsCamera(heap + off)) out.push_back(kHeapBase + off);
+}
+
+void Widescreen::StateLoaded() {
+    // The loaded memory may hold cameras this run never widened, so mApplied
+    // (which marks a 16:9 camera as ours) can't be trusted: count 16:9 as ours
+    // and force a full search on the next frame.
+    if (mApplied == 0) mApplied = kWide;
+    mScene = ~0U;
+    mCameras.clear();
+    mFound.clear();
+    mScanning = false;
 }
 
 void Widescreen::ScanNow(Oot3dNativeGame::NativeA32Memory& memory) {

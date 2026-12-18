@@ -47,6 +47,7 @@ public:
     uint64_t CommandListsProcessed() const override { return mCommandLists; }
     uint64_t BusyNanoseconds() const override { return mBusyNs; }
     std::vector<uint8_t> CaptureState() override;
+    void FlushForSave() override;
     bool RestoreState(const std::vector<uint8_t>& state) override;
     bool DumpPicaState(const std::string& path) override;
 

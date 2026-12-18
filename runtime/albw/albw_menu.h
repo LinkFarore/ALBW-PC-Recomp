@@ -11,6 +11,8 @@
 #include <functional>
 #include <string>
 
+struct ImFont;
+
 namespace albw {
 
 class Updater;
@@ -43,6 +45,8 @@ public:
     void Shutdown();
 
     bool IsOpen() const { return mOpen; }
+    // RocknRoll One in the atlas, for the pause menu's lettering.
+    ImFont* PauseFont() const { return mPauseFont; }
     void SetOpen(bool open);
     void Toggle() { SetOpen(!mOpen); }
     void SetPage(int page) { mPage = page; }
@@ -88,6 +92,7 @@ private:
     Hooks mHooks;
     SDL_Window* mWindow = nullptr;
     bool mOpen = false, mDirty = false, mFocusFirst = false;
+    ImFont* mPauseFont = nullptr;
     int mPage = 0;
     struct {
         int Action = -1;

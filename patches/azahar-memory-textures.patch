@@ -1,0 +1,164 @@
+--- a/src/video_core/custom_textures/custom_tex_manager.h
++++ b/src/video_core/custom_textures/custom_tex_manager.h
+@@ -74,6 +74,18 @@
+         return use_new_hash;
+     }
+ 
++    /// ALBW: a replacement made in memory by the frontend (not a pack), found by the CityHash64
++    /// of the guest texture's raw bytes and its size, used whether packs are on or not.
++    void AddMemoryTexture(u64 raw_hash, u32 guest_width, u32 guest_height, u32 width, u32 height,
++                          std::vector<u8> rgba);
++    bool HasMemoryTextures() const noexcept {
++        return !memory_materials.empty();
++    }
++    /// The memory replacement for a guest texture of this size and raw-bytes hash, if any.
++    Material* GetMemoryMaterial(u32 guest_width, u32 guest_height, u64 raw_hash);
++    /// Whether any memory replacement has this guest size (to skip hashing other textures).
++    bool HasMemorySize(u32 guest_width, u32 guest_height) const noexcept;
++
+ private:
+     /// Parses the custom texture filename (hash, material type, etc).
+     bool ParseFilename(const FileUtil::FSTEntry& file, CustomTexture* texture);
+@@ -101,6 +113,12 @@
+     bool flip_png_files{true};
+     bool use_new_hash{true};
+     u64 program_id_override = 0;
++    struct MemoryMaterial {
++        u32 guest_width, guest_height;
++        std::unique_ptr<CustomTexture> texture;
++        std::unique_ptr<Material> material;
++    };
++    std::unordered_map<u64, MemoryMaterial> memory_materials;
+ };
+ 
+ } // namespace VideoCore
+--- a/src/video_core/custom_textures/custom_tex_manager.cpp
++++ b/src/video_core/custom_textures/custom_tex_manager.cpp
+@@ -292,6 +292,47 @@
+     dumped_textures.insert(data_hash);
+ }
+ 
++void CustomTexManager::AddMemoryTexture(u64 raw_hash, u32 guest_width, u32 guest_height, u32 width,
++                                        u32 height, std::vector<u8> rgba) {
++    MemoryMaterial entry{guest_width, guest_height, std::make_unique<CustomTexture>(image_interface),
++                         std::make_unique<Material>()};
++    CustomTexture& texture = *entry.texture;
++    texture.width = width;
++    texture.height = height;
++    texture.format = CustomPixelFormat::RGBA8;
++    texture.file_format = CustomFileFormat::PNG;
++    texture.type = MapType::Color;
++    texture.hashes = {raw_hash};
++    texture.data = std::move(rgba);
++    Material& material = *entry.material;
++    material.width = width;
++    material.height = height;
++    material.format = CustomPixelFormat::RGBA8;
++    material.hash = raw_hash;
++    material.size = texture.data.size();
++    material.AddMapTexture(entry.texture.get());
++    material.state = DecodeState::Decoded;
++    memory_materials[raw_hash] = std::move(entry);
++}
++
++Material* CustomTexManager::GetMemoryMaterial(u32 guest_width, u32 guest_height, u64 raw_hash) {
++    const auto it = memory_materials.find(raw_hash);
++    if (it == memory_materials.end() || it->second.guest_width != guest_width ||
++        it->second.guest_height != guest_height) {
++        return nullptr;
++    }
++    return it->second.material.get();
++}
++
++bool CustomTexManager::HasMemorySize(u32 guest_width, u32 guest_height) const noexcept {
++    for (const auto& [hash, entry] : memory_materials) {
++        if (entry.guest_width == guest_width && entry.guest_height == guest_height) {
++            return true;
++        }
++    }
++    return false;
++}
++
+ Material* CustomTexManager::GetMaterial(u64 data_hash) {
+     const auto it = material_map.find(data_hash);
+     if (it == material_map.end()) {
+--- a/src/video_core/rasterizer_cache/rasterizer_cache.h
++++ b/src/video_core/rasterizer_cache/rasterizer_cache.h
+@@ -1035,7 +1035,8 @@
+         }
+ 
+         FlushRegion(params.addr, params.size);
+-        if (!use_custom_textures || !UploadCustomSurface(surface_id, interval)) {
++        if ((!use_custom_textures && !custom_tex_manager.HasMemoryTextures()) ||
++            !UploadCustomSurface(surface_id, interval)) {
+             UploadSurface(slot_surfaces[surface_id], interval);
+         }
+         notify_validated(params.GetInterval());
+@@ -1114,10 +1115,25 @@
+     }
+ 
+     const auto upload_data = source_ptr.GetWriteBytes(load_info.end - load_info.addr);
+-    const u64 hash = ComputeHash(load_info, upload_data);
+-
+     const u32 level = surface.LevelOf(load_info.addr);
+-    Material* material = custom_tex_manager.GetMaterial(hash);
++
++    // ALBW: replacements the frontend made in memory come first, by the raw bytes' hash.
++    Material* material = nullptr;
++    bool from_memory = false;
++    u64 hash = 0;
++    if (level == 0 && custom_tex_manager.HasMemorySize(load_info.width, load_info.height)) {
++        hash = Common::ComputeHash64<Common::HashAlgo64::CityHash>(upload_data.data(),
++                                                                   upload_data.size());
++        material = custom_tex_manager.GetMemoryMaterial(load_info.width, load_info.height, hash);
++        from_memory = material != nullptr;
++    }
++    if (!material) {
++        if (!use_custom_textures) {
++            return surface.IsCustom();
++        }
++        hash = ComputeHash(load_info, upload_data);
++        material = custom_tex_manager.GetMaterial(hash);
++    }
+ 
+     if (!material) {
+         return surface.IsCustom();
+@@ -1132,8 +1148,8 @@
+     // Decode finishes on a later frame, so the callback checks the slot again before uploading
+     const SurfaceParams expected_surface = surface;
+ 
+-    const auto upload = [this, level, surface_id, material, expected_surface, load_info,
+-                         hash]() -> bool {
++    const auto upload = [this, level, surface_id, material, expected_surface, load_info, hash,
++                         from_memory]() -> bool {
+         if (!slot_surfaces.contains(surface_id)) {
+             return false;
+         }
+@@ -1160,7 +1176,10 @@
+             return false;
+         }
+         const auto upload_data = source_ptr.GetWriteBytes(load_info.end - load_info.addr);
+-        if (ComputeHash(load_info, upload_data) != hash) {
++        const u64 now = from_memory ? Common::ComputeHash64<Common::HashAlgo64::CityHash>(
++                                          upload_data.data(), upload_data.size())
++                                    : ComputeHash(load_info, upload_data);
++        if (now != hash) {
+             return false;
+         }
+ 
+@@ -1206,11 +1225,14 @@
+         // swap_and_insert can grow slot_surfaces, so the reference above may be dangling
+         Surface& custom_surface = slot_surfaces[surface_id];
+         custom_surface.UploadCustom(material, level);
+-        if (custom_tex_manager.SkipMipmaps()) {
++        if (from_memory || custom_tex_manager.SkipMipmaps()) {
+             runtime.GenerateMipmaps(custom_surface);
+         }
+         return true;
+     };
++    if (from_memory) {
++        return upload();  // already decoded: no worker, no wait
++    }
+     return custom_tex_manager.Decode(material, std::move(upload));
+ }
+ 

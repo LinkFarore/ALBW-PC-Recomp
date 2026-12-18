@@ -277,6 +277,13 @@ void PicaGpu::VBlank() {
 
 // ---- Savestates ------------------------------------------------------------
 
+void PicaGpu::FlushForSave() {
+    // Without this a loaded state's first frame showed black where the 3D
+    // view goes (the game shows the picture it drew the frame before, which
+    // only the renderer had), with the HUD drawn over it.
+    if (mRasterizer) mRasterizer->FlushAll();
+}
+
 std::vector<uint8_t> PicaGpu::CaptureState() {
     std::ostringstream stream(std::ios::binary);
     {

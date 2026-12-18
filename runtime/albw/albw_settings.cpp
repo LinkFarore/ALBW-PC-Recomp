@@ -73,6 +73,8 @@ Settings LoadSettings(const std::filesystem::path& path) {
         Get(g, "auto_resolution", s.AutoResolution);
         Get(g, "resolution_scale", s.ResolutionScale);
         Get(g, "texture_filter", s.TextureFilter);
+        Get(g, "text_font", s.TextFont);
+        if (s.TextFont < 0 || s.TextFont > 2) s.TextFont = 0;
         Get(g, "async_shaders", s.AsyncShaders);
         s.ResolutionScale = std::clamp(s.ResolutionScale, 1, 10);
         s.TextureFilter = std::clamp(s.TextureFilter, 0, 5);
@@ -131,6 +133,7 @@ bool SaveSettings(const Settings& s, const std::filesystem::path& path) {
     j["graphics"] = {{"auto_resolution", s.AutoResolution},
                      {"resolution_scale", s.ResolutionScale},
                      {"texture_filter", s.TextureFilter},
+                     {"text_font", s.TextFont},
                      {"async_shaders", s.AsyncShaders}};
     j["hud"] = {{"show_minimap", s.ShowMinimap},
                 {"minimap_opacity", s.MinimapOpacity},

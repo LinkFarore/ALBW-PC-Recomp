@@ -81,7 +81,8 @@ Windows builds are cross-compiled from Linux with clang and MinGW-w64
 (`cmake/mingw-w64-clang.cmake`). Azahar and SDL2 are built with the same toolchain;
 `patches/azahar-mingw-cross.patch` is needed for Azahar. For texture packs, also apply
 `patches/azahar-custom-textures-title.patch` and
-`patches/azahar-custom-textures-backport.patch` (all three to Azahar 219d743a, with
+`patches/azahar-custom-textures-backport.patch`, and for the Text font option
+`patches/azahar-memory-textures.patch` (all four to Azahar 219d743a, in that order, with
 `git apply`). Configure the port with `-DALBW_BUILD_GAME=ON -DALBW_SDL2_FROM_AZAHAR=ON` to
 use the static SDL2 from the Azahar build tree.
 

@@ -216,9 +216,22 @@ if(ALBW_GENERATED_DIR)
     message(STATUS "ALBW: ${region} game code from ${dir}")
   endforeach()
 
+  # The text font option's fonts (RocknRoll One, Reggae One; SIL OFL 1.1), embedded.
+  add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/embedded/rocknroll_font.inc
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/runtime/third_party/fonts/RocknRollOne-albw.ttf
+            -DOUTPUT=${CMAKE_BINARY_DIR}/embedded/rocknroll_font.inc -DNAME=kRocknRollTtf
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
+    DEPENDS runtime/third_party/fonts/RocknRollOne-albw.ttf cmake/embed_file.cmake)
+  add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/embedded/reggae_font.inc
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/runtime/third_party/fonts/ReggaeOne-albw.ttf
+            -DOUTPUT=${CMAKE_BINARY_DIR}/embedded/reggae_font.inc -DNAME=kReggaeTtf
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
+    DEPENDS runtime/third_party/fonts/ReggaeOne-albw.ttf cmake/embed_file.cmake)
   add_executable(albw-headless runtime/albw/headless_main.cpp
     runtime/albw/albw_session.cpp runtime/albw/albw_control.cpp runtime/albw/albw_rom.cpp runtime/albw/albw_romfs_patch.cpp runtime/albw/albw_text_patch.cpp runtime/albw/albw_keyboard.cpp
+    runtime/albw/albw_font.cpp ${CMAKE_BINARY_DIR}/embedded/rocknroll_font.inc ${CMAKE_BINARY_DIR}/embedded/reggae_font.inc
     runtime/albw/albw_compiled_functions.cpp)
+  target_include_directories(albw-headless PRIVATE ${CMAKE_BINARY_DIR}/embedded ${ALBW_IMGUI_DIR})
   target_link_libraries(albw-headless PRIVATE albw_game albw_ctr albw_gpu albw_audio)
   target_include_directories(albw-headless PRIVATE ${AZAHAR_SOURCE_DIR}/externals/zstd/lib)
 
@@ -242,8 +255,9 @@ if(ALBW_GENERATED_DIR)
     endif()
     add_executable(albw runtime/albw/albw_main.cpp runtime/albw/albw_layout.cpp runtime/albw/albw_context.cpp
       runtime/albw/albw_session.cpp runtime/albw/albw_control.cpp runtime/albw/albw_rom.cpp runtime/albw/albw_romfs_patch.cpp runtime/albw/albw_text_patch.cpp runtime/albw/albw_keyboard.cpp
+      runtime/albw/albw_font.cpp ${CMAKE_BINARY_DIR}/embedded/rocknroll_font.inc ${CMAKE_BINARY_DIR}/embedded/reggae_font.inc
       runtime/albw/albw_compiled_functions.cpp
-      runtime/albw/albw_input.cpp runtime/albw/albw_settings.cpp runtime/albw/albw_menu.cpp runtime/albw/albw_touch.cpp runtime/albw/albw_crashlog.cpp runtime/albw/albw_selftest.cpp runtime/albw/albw_widescreen.cpp runtime/albw/albw_update.cpp
+      runtime/albw/albw_input.cpp runtime/albw/albw_settings.cpp runtime/albw/albw_menu.cpp runtime/albw/albw_touch.cpp runtime/albw/albw_crashlog.cpp runtime/albw/albw_selftest.cpp runtime/albw/albw_widescreen.cpp runtime/albw/albw_update.cpp runtime/albw/albw_pause.cpp
       ${ALBW_IMGUI_DIR}/backends/imgui_impl_sdl2.cpp
       ${CMAKE_BINARY_DIR}/embedded/menu_font.inc)
     # The menu's font, embedded (runtime/third_party/fonts).

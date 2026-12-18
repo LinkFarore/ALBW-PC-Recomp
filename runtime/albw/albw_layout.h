@@ -22,6 +22,8 @@ enum class LayoutKind { Single, Stacked, SideBySide, TopOnly };
 // game's message windows.
 struct HudVisibility {
     float Rupees = 1, X = 1, Y = 1, B = 1, Map = 1;
+    float Bell = 1;         // Irene's bell on the bottom bar (once the player has it)
+    float DungeonMap = 0;   // 1: the map is a dungeon's (blue stone, floor list), not the field's
 };
 
 struct LayoutState {
@@ -43,6 +45,10 @@ struct LayoutState {
     // whole touch screen is shown; Pressed while it touches.
     bool PointerShown = false, PointerPressed = false;
     float PointerX = 160, PointerY = 120;
+    // The pause menu (albw_pause.h): its page (-1 closed), and whether the
+    // game shows that page's screen yet.
+    int PausePage = -1;
+    bool PauseReady = false;
     bool TouchOverlay() const { return (Context != UiContext::Field) != UserToggle; }
 };
 

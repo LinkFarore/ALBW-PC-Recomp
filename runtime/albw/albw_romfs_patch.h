@@ -49,6 +49,9 @@ private:
 // line for the log.
 std::string AddHudLayoutPatches(RomFsPatcher& patcher);
 
+// Yaz0 (the game's .szs archives): the decompressed bytes, or empty if damaged.
+std::vector<uint8_t> Yaz0Decode(const std::vector<uint8_t>& in);
+
 // Messages that talk about the Touch Screen, reworded for the PC (see
 // albw_text_patch.cpp).  Returns a line for the log.
 // The game languages the USA version has (the 3DS system language it reads).

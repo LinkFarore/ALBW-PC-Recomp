@@ -20,6 +20,8 @@ cp "$repo/THIRD_PARTY_NOTICES.md" "$repo/CHANGELOG.md" "$stage/"
 cp "$repo/licenses/"* "$stage/licenses/"
 cp "$repo/runtime/third_party/imgui/LICENSE.txt" "$stage/licenses/imgui-LICENSE.txt"
 cp "$repo/runtime/third_party/fonts/LICENSE-Roboto.txt" "$stage/licenses/"
+cp "$repo/runtime/third_party/fonts/LICENSE-RocknRollOne.txt" "$stage/licenses/"
+cp "$repo/runtime/third_party/fonts/LICENSE-ReggaeOne.txt" "$stage/licenses/"
 printf '@echo off\r\ncd /d "%%~dp0"\r\necho Playing through the main features by itself; this takes about 10 minutes.\r\necho The report opens when it is done.\r\nalbw.exe --selftest\r\n' > "$stage/Run self-test.bat"
 (cd "$out" && rm -f "$name.zip" && zip -qr9 "$name.zip" "$name")
 ls -l "$out/$name.zip"

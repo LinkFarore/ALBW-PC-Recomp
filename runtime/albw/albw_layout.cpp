@@ -27,6 +27,13 @@ constexpr Crop kRingX = Circle(289, 76, 28), kLabelX = Circle(265, 50, 7.5f);
 constexpr Crop kRingY = Circle(289, 140, 28), kLabelY = Circle(265, 114, 7.5f);
 constexpr Crop kItemB{287.5f, 178.5f, 313.5f, 205.5f}, kLabelB = Circle(287, 180.5f, 6.5f);
 constexpr Crop kMap{57, 17, 233, 191};  // the map itself, inside its parchment border
+// In a dungeon the touch screen shows the dungeon's map on blue stone: its
+// name above, the map in an inset, the floor list (2F / 1F / B1...) on the
+// left.  The field crop above cut the name and the floors in half.
+constexpr Crop kDungeonMap{70, 26, 252, 202};    // the inset with the map
+constexpr Crop kDungeonFloors{4, 36, 66, 168};   // up to four floors, the current one lit
+// Irene's bell, left end of the bottom bar (mode 13 only).
+constexpr Crop kBell{3, 215, 57, 238};
 
 // Colours (0xAABBGGRR) matched to the touch screen's rings.
 constexpr uint32_t kGold = 0xFF2C7AA6, kDarkWood = 0xFF10263A, kShadow = 0x80000000;
@@ -126,11 +133,26 @@ void AddFieldHud(ScreenLayout& l, float s, float ox, float oy, const LayoutState
         add(r);
     }
 
-    // Minimap, bottom-right, in a gold frame.
+    // Irene's bell, beside the rupees: clicking it rings the bell (the
+    // piece maps back to the touch screen like the others).
+    alpha = vis.Bell * vis.Rupees;
+    {
+        ScreenRect r = Place(kBell, 0, 0, ring * 1.15f);
+        r.X = X(46) + (kRupees.X1 - kRupees.X0) * ring + 5 * s;
+        r.Y = Y(240 - 5) - r.H;
+        r.Shape = Mask::RoundRect;
+        r.Radius = 4 * s;
+        push(Solid(r.X - s, r.Y - s, r.W + 2 * s, r.H + 2 * s, kShadow, Mask::RoundRect, 5 * s));
+        add(r);
+    }
+
+    // Minimap, bottom-right, in a gold frame.  A dungeon's map gets its own
+    // crop, with the floor list beside it.
     alpha = state.ShowMinimap ? vis.Map : 0.0f;
+    const bool dungeon = vis.DungeonMap > 0.5f;
     {
         const float scale = 0.5f * s * state.MinimapScale;
-        ScreenRect r = Place(kMap, 0, 0, scale, state.MinimapOpacity);
+        ScreenRect r = Place(dungeon ? kDungeonMap : kMap, 0, 0, scale, state.MinimapOpacity);
         r.X = X(400 - 7) - r.W;
         r.Y = Y(240 - 7) - r.H;
         r.Shape = Mask::RoundRect;
@@ -144,6 +166,54 @@ void AddFieldHud(ScreenLayout& l, float s, float ox, float oy, const LayoutState
         push(Solid(r.X - f, r.Y - f, r.W + 2 * f, r.H + 2 * f, kGold, Mask::RoundRect, r.Radius + f));
         alpha = frameAlpha;
         add(r);
+        if (dungeon) {  // the floors, left of the map, on their own
+            ScreenRect f2 = Place(kDungeonFloors, 0, 0, scale * 1.15f, state.MinimapOpacity);
+            f2.X = r.X - f - 3 * s - f2.W;
+            f2.Y = r.Y + (r.H - f2.H) / 2;
+            f2.Shape = Mask::RoundRect;
+            f2.Radius = 3 * s;
+            push(Solid(f2.X - s, f2.Y - s, f2.W + 2 * s, f2.H + 2 * s, kShadow, Mask::RoundRect, 4 * s));
+            add(f2);
+        }
+    }
+}
+
+// The pause menu's pages over the dimmed picture (the tabs and the Save
+// page are drawn by the frontend with Dear ImGui, albw_pause.cpp).
+void AddPauseMenu(ScreenLayout& l, const LayoutState& state, float W, float H) {
+    using albw_gpu::Mask;
+    l.Extra.push_back(Solid(0, 0, W, H, 0xC8000000, Mask::None));
+    if (!state.PauseReady || state.PausePage == 3) return;
+    const float u = H / 1080.0f;
+    const float top = 135 * u, bottom = H - 80 * u, avail = bottom - top;
+    auto framed = [&](int screen, const Crop& c, float x, float y, float scale) {
+        const float sw = screen == 1 ? kBottomW : kTopW, sh = screen == 1 ? kBottomH : kTopH;
+        ScreenRect r;
+        r.X = x, r.Y = y, r.W = (c.X1 - c.X0) * scale, r.H = (c.Y1 - c.Y0) * scale;
+        r.SrcX0 = c.X0 / sw, r.SrcX1 = c.X1 / sw, r.SrcY0 = c.Y0 / sh, r.SrcY1 = c.Y1 / sh;
+        r.Shape = Mask::RoundRect;
+        r.Radius = 12 * u;
+        const float f = 7 * u;
+        l.Extra.push_back(Solid(r.X - f, r.Y - f, r.W + 2 * f, r.H + 2 * f, kGold, Mask::RoundRect, r.Radius + f));
+        l.Extra.push_back({screen, r});
+        return r;
+    };
+    // The touch screen without its bottom bar (the game's "Close", the tabs).
+    if (state.PausePage == 0 || state.PausePage == 1) {
+        const Crop page{0, 0, 320, 206};
+        const Crop description{0, 0, 400, 240};  // the top screen: the game's description of the item
+        const float gap = 40 * u;
+        // The page as large as fits beside a top screen 0.36 of its width.
+        float k = std::min(avail / (page.Y1 - page.Y0), (W - 3 * gap) / ((page.X1 - page.X0) * 1.62f));
+        const float pw = (page.X1 - page.X0) * k, dw = pw * 0.62f;
+        const float x0 = (W - pw - gap - dw) / 2;
+        framed(1, page, x0, top + (avail - (page.Y1 - page.Y0) * k) / 2, k);
+        const float dk = dw / (description.X1 - description.X0);
+        framed(0, description, x0 + pw + gap, top + (avail - (page.Y1 - page.Y0) * k) / 2, dk);
+    } else if (state.PausePage == 2) {
+        const Crop map{0, 0, 262, 206};  // the map with its zoom, Maiamai, pins and world buttons
+        const float k = std::min(avail / (map.Y1 - map.Y0), (W - 80 * u) / (map.X1 - map.X0));
+        framed(1, map, (W - (map.X1 - map.X0) * k) / 2, top + (avail - (map.Y1 - map.Y0) * k) / 2, k);
     }
 }
 
@@ -187,6 +257,10 @@ ScreenLayout ComputeLayout(const LayoutState& state, int width, int height) {
     case LayoutKind::Single: {
         const auto [s, ox, oy] = Fit(topW, kTopH, width, height);
         l.Top = {ox, oy, topW * s, kTopH * s};
+        if (state.PausePage >= 0) {
+            AddPauseMenu(l, state, float(width), float(height));
+            break;
+        }
         if (state.TouchOverlay()) {
             // Both screens side by side, as large as they fit: menus, the
             // title and file select use both (a menu on the touch screen, its
@@ -303,6 +377,36 @@ HudVisibility MeasureHud(const albw_gpu::Screen& thumb) {
     v.Y = std::max(ring(kRingY), icon(kRingY));
     v.B = lit(kItemB, 25);
     v.Map = lit(kMap, 60);
+    // The bell: a bright yellow bell on the wood (mode 13); mode 12 has the
+    // Gear tab's brown lettering there instead.
+    {
+        const float sx = thumb.Width / kBottomW, sy = thumb.Height / kBottomH;
+        int yellow = 0, total = 0;
+        for (int y = int(kBell.Y0 * sy); y < int(kBell.Y1 * sy) && y < thumb.Height; ++y) {
+            for (int x = int(kBell.X0 * sx); x < int(kBell.X1 * sx) && x < thumb.Width; ++x) {
+                const uint32_t p = thumb.Rgba[size_t(y) * thumb.Width + x];
+                const int r = p & 0xFF, g = (p >> 8) & 0xFF, b = (p >> 16) & 0xFF;
+                yellow += r > 190 && g > 140 && b < 110;
+                ++total;
+            }
+        }
+        v.Bell = total && yellow * 25 > total ? 1.0f : 0.0f;
+    }
+    // A dungeon's map: the inset is blue stone (blue above red), where the
+    // field's parchment is orange.
+    {
+        const float sx = thumb.Width / kBottomW, sy = thumb.Height / kBottomH;
+        int blue = 0, total = 0;
+        for (int y = int(kDungeonMap.Y0 * sy); y < int(kDungeonMap.Y1 * sy) && y < thumb.Height; ++y) {
+            for (int x = int(kDungeonMap.X0 * sx); x < int(kDungeonMap.X1 * sx) && x < thumb.Width; ++x) {
+                const uint32_t p = thumb.Rgba[size_t(y) * thumb.Width + x];
+                const int r = p & 0xFF, b = (p >> 16) & 0xFF;
+                blue += b > r + 12;
+                ++total;
+            }
+        }
+        v.DungeonMap = total && blue * 2 > total ? 1.0f : 0.0f;
+    }
     return v;
 }
 
@@ -330,6 +434,8 @@ void FadeHud(HudVisibility& current, const HudVisibility& target, float step) {
     fade(current.Y, target.Y);
     fade(current.B, target.B);
     fade(current.Map, target.Map);
+    fade(current.Bell, target.Bell);
+    current.DungeonMap = target.DungeonMap;  // a switch, not a fade
 }
 
 const char* LayoutName(LayoutKind kind) {

@@ -1,6 +1,8 @@
 // See albw_session.h.
 #include "albw_session.h"
 
+#include "albw_font.h"
+
 #include "albw_region.h"
 #include "albw_utf8.h"
 
@@ -98,6 +100,18 @@ Session::Session(const SessionOptions& options, const GpuFactory& makeGpu) {
                           &patchError)) {
             if (options.HudLayoutPatch) std::fprintf(stderr, "[albw] %s\n", AddHudLayoutPatches(*patcher).c_str());
             if (options.TextPatch) std::fprintf(stderr, "[albw] %s\n", AddTextPatches(*patcher, language).c_str());
+            if (options.Font != TextFont::Game) {
+                // The Japanese and Korean fonts are mostly kana, kanji and
+                // hangul, which the built-in RocknRoll subset doesn't have.
+                const std::string prefix = region->TextPrefix;
+                if (prefix == "US_" || prefix == "EU_") {
+                    std::string report;
+                    mFont = BuildFontReplacement(*patcher, prefix.substr(0, 2), options.Font, &report);
+                    std::fprintf(stderr, "[albw] %s\n", report.c_str());
+                } else {
+                    std::fprintf(stderr, "[albw] text font: kept the game's (not for this version)\n");
+                }
+            }
             if (patcher->PatchCount()) {
                 config.AlbwRomFsReadHook = [patcher](uint64_t offset, std::span<uint8_t> bytes) {
                     patcher->Apply(offset, bytes);
@@ -123,6 +137,10 @@ Session::Session(const SessionOptions& options, const GpuFactory& makeGpu) {
         }
     }
     mGpu = makeGpu(mProcess->Memory(), gpu);
+    for (auto& sheet : mFont.Sheets)
+        mGpu->AddReplacementTexture(sheet.GuestBytes, sheet.GuestWidth, sheet.GuestHeight, sheet.Width, sheet.Height,
+                                    std::move(sheet.Rgba));
+    mFont = {};
     mDsp = std::make_unique<NativeA32DspHle>(BuildNativeA32DspPhysicalRegions(*mManifest));
     mHost->SetPicaBridgeForAlbw(mGpu.get());
     mResult = RunUntilWait();
@@ -209,6 +227,7 @@ bool Session::WriteScreensPpm(const std::string& path) {
 
 std::string Session::SaveState(const std::string& path) {
     try {
+        mGpu->FlushForSave();
         nlohmann::json doc = {
             {"format", "albw_savestate_v1"},
             {"frames", mFrames},
@@ -264,6 +283,7 @@ std::string Session::LoadState(const std::string& path) {
         mRemainder = doc.at("tick_remainder").get<uint64_t>();
         mResult = {};
         mResult.Kind = NativeA32ProcessRunKind::Waiting;
+        ++mStateLoads;
         return {};
     } catch (const std::exception& e) {
         return e.what();

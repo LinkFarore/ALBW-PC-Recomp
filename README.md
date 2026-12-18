@@ -121,10 +121,14 @@ Every control can be changed in the menu's **Controls** page.
 | Touch | Click anything drawn from the touch screen | Right stick moves a pointer, RT touches (hold to drag) |
 | Items menu | R (or Select) | Back |
 | Gear menu | G | |
-| Irene's bell | B | LT |
+| Irene's bell | B, or click the bell beside the rupees | LT |
 | Zoom the map | M | |
 | Show the whole touch screen | Tab | Right stick click |
 | Menu | Esc | Guide, or Back + Start |
+
+**Start** opens the pause menu (single-screen layout, in the field): **Items**, **Collection**,
+**Map** and **Save**, with L / R to move between them and B or Start to go back. Its Save page
+has the save-state slots and the game's own pause screen (Continue / Quit).
 
 F1 changes the layout · F2 enhanced colour · F5 / F8 quick save / load · F11 fullscreen
 

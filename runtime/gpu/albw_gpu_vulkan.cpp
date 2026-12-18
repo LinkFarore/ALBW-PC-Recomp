@@ -10,6 +10,7 @@
 #include "albw_gpu_pica.h"
 
 #include "common/file_util.h"
+#include "common/hash.h"
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/frontend/emu_window.h"
@@ -260,6 +261,12 @@ public:
     }
 
     void SetLayout(const ScreenLayout& layout) override { mLayout = layout; }
+
+    void AddReplacementTexture(const std::vector<uint8_t>& guestBytes, uint32_t guestWidth, uint32_t guestHeight,
+                               uint32_t width, uint32_t height, std::vector<uint8_t> rgba) override {
+        const u64 hash = Common::ComputeHash64<Common::HashAlgo64::CityHash>(guestBytes.data(), guestBytes.size());
+        mCustomTextures.AddMemoryTexture(hash, guestWidth, guestHeight, width, height, std::move(rgba));
+    }
 
     void SetLiveOptions(const LiveOptions& o) override {
         auto& v = Settings::values;

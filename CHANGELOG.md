@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.9.5 (in progress)
+
+- **Pause menu:** Start in the field opens a menu in the style of the older Zeldas, with
+  pages for **Items**, **Collection** (the Gear screen: pendants, paintings, Maiamai, Heart
+  Pieces, materials), **Map** (the world, or a dungeon's floors) and **Save** (save-state
+  slots, the game's own Continue / Quit). L / R move between pages; B or Start goes back.
+  The game is held on the Map and Save pages. Single-screen layout.
+- **Text font** (Graphics → *Text font*, next start): the game's letters redrawn sharp at
+  any resolution in **RocknRoll One** or **Reggae One**, in the same places and sizes (USA
+  and European versions). The Hylian script is enlarged cleanly too.
+- **Irene's bell on screen:** a bell beside the rupees once you have it; clicking it opens
+  the weather-vane map.
+- **Dungeon minimap:** in dungeons the corner map shows the dungeon's whole map, with the
+  floor list beside it (the field's crop cut off the floors and the name).
+
+- **Widescreen after loading a save state:** a state saved with widescreen on and loaded
+  after a restart came back 5:3 (black bars) until Link left the area; with widescreen
+  off, the same state came back squeezed sideways. Both now come back right at once.
+- **The first frame after loading a save state** showed an old picture (from wherever the
+  game last was minutes before, a dialogue box included) or black with the HUD over it.
+  States now hold the picture on screen when they're saved. (States saved with 0.9.4 or
+  earlier still show that one frame.)
+- Loading a state saved in a menu, a message or on Irene's map while in the field (or the
+  other way round) now switches the layout at once, instead of showing the old layout over
+  the new picture for a moment.
+
 ## 0.9.4 (2026-12-17)
 
 - **Every version of the game works:** European (CTR-P-BZLP), Japanese (BZLJ) and Korean

@@ -96,6 +96,18 @@ public:
     // Savestates: the GPU's registers and pipeline state (memory, including
     // VRAM, is saved with the process).
     virtual std::vector<uint8_t> CaptureState() = 0;
+    // Before a savestate's memory is taken: writes back everything the GPU
+    // holds only on its side (the renderer's copies of framebuffers drawn this
+    // frame and before), so the saved memory has the pictures in it.
+    virtual void FlushForSave() {}
+    // A texture the game uploads (found by its raw bytes, whatever their
+    // address) is shown as this RGBA8 image instead, at any size: the text
+    // font option.  Rows bottom first.  Hardware backends; before the first frame.
+    virtual void AddReplacementTexture(const std::vector<uint8_t>& guestBytes, uint32_t guestWidth,
+                                       uint32_t guestHeight, uint32_t width, uint32_t height,
+                                       std::vector<uint8_t> rgba) {
+        (void)guestBytes, (void)guestWidth, (void)guestHeight, (void)width, (void)height, (void)rgba;
+    }
     virtual bool RestoreState(const std::vector<uint8_t>& state) = 0;
     // Development: skip drawing (command lists still run, transfers and fills
     // still happen) to get through long stretches quickly.  Software only.

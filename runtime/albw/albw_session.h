@@ -3,6 +3,8 @@
 // windowed game and the headless test runner.
 #pragma once
 
+#include "albw_font.h"
+
 #include "albw_romfs_patch.h"
 
 #include "albw_gpu.h"
@@ -33,6 +35,9 @@ struct SessionOptions {
     bool HudLayoutPatch = false;
     // Reword the few messages that send the player to the Touch Screen.
     bool TextPatch = true;
+    // The text font option: the game's letters redrawn (USA and European
+    // versions; see albw_font.h).
+    TextFont Font = TextFont::Game;
     // The game's language: the 3DS system language it reads (English, French, Spanish).
     GameLanguage Language = GameLanguage::English;
     // The software keyboard (renaming a file); unset: the game's suggestion.
@@ -61,6 +66,9 @@ public:
     // between refreshes.  Returns an empty string or an error.
     std::string SaveState(const std::string& path);
     std::string LoadState(const std::string& path);
+    // How many savestates have been loaded (the presenter's helpers that keep
+    // their own view of guest memory start over when it changes).
+    uint32_t StateLoads() const { return mStateLoads; }
 
     void PrintThreads(FILE* out);
     void Report(FILE* out, double seconds);
@@ -95,6 +103,8 @@ private:
     Oot3dNativeGame::NativeA32HidState mInput;
     uint64_t mRemainder = 0;
     uint64_t mFrames = 0;
+    uint32_t mStateLoads = 0;
+    FontReplacement mFont;  // built with the RomFS patches, handed to the GPU once it exists
 };
 
 // Button names used by the control protocol and config files.

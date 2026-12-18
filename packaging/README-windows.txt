@@ -63,11 +63,16 @@ The touch screen, without a touch screen
                                       (hold RT to drag, e.g. a pin onto the map)
   Items menu      R                   (Select also works)
   Gear menu       G
-  Irene's bell    B                   LT
+  Irene's bell    B (or click the bell beside the rupees)   LT
   Zoom the map    M
   Show the whole touch screen   Tab   right stick click
 Moving the right stick brings the touch screen up with the pointer; it goes
 away again after a few seconds. Press Items or Gear again to close the menu.
+
+Start opens the pause menu (single-screen layout, in the field): Items,
+Collection, Map and Save; L / R move between them, B or Start goes back. The
+Save page has the save-state slots and the game's own pause screen
+(Continue / Quit).
 
 F1   change layout (single screen > stacked > side by side > top only)
 F2   enhanced look on/off

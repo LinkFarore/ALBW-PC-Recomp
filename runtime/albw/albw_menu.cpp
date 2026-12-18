@@ -21,6 +21,7 @@ namespace {
 namespace fs = std::filesystem;
 
 #include "menu_font.inc"  // kMenuFont: Roboto Medium (Apache-2.0), embedded at build time
+#include "rocknroll_font.inc"  // kRocknRollTtf: RocknRoll One (SIL OFL 1.1), for the pause menu
 
 constexpr float kFontPixels = 32.0f;  // the atlas size; the UI scales it to the window
 
@@ -139,6 +140,9 @@ void Menu::Init(SDL_Window* window) {
     cfg.FontDataOwnedByAtlas = false;
     cfg.OversampleH = 2;
     io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(kMenuFont), int(sizeof kMenuFont), kFontPixels, &cfg);
+    // The pause menu's lettering (the menu itself stays in Roboto, the first font).
+    mPauseFont = io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(kRocknRollTtf), int(sizeof kRocknRollTtf),
+                                                48.0f, &cfg);
     ImGui_ImplSDL2_InitForVulkan(window);
 }
 
@@ -540,6 +544,14 @@ void Menu::DrawGraphics(const Status& status) {
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 17);
     if (ImGui::Combo("Texture filter", &mSettings.TextureFilter, kFilters, IM_ARRAYSIZE(kFilters))) Changed();
     Help("Upscales the game's own textures as they load. Texture packs replace textures instead.");
+    ImGui::Spacing();
+    static const char* kFonts[] = {"The game's", "RocknRoll One", "Reggae One"};
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 17);
+    if (ImGui::Combo("Text font (next start)", &mSettings.TextFont, kFonts, IM_ARRAYSIZE(kFonts))) Changed();
+    Help("Redraws the game's letters at full resolution, in the same places and sizes, so text stays "
+         "sharp at any resolution: RocknRoll One is closest to the game's own, Reggae One is the "
+         "rounder lettering of other Zelda games' menus. A few symbols (and the Hylian script) keep "
+         "the game's shapes, enlarged. USA and European versions.");
     ImGui::Spacing();
     if (Check("Compile shaders in the background (next start)", &mSettings.AsyncShaders,
               "Smoother the first time an effect appears, but while a shader compiles that effect is "

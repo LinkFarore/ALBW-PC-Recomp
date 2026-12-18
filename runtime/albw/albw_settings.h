@@ -28,6 +28,7 @@ struct Settings {
     // to fit), or a fixed multiple.
     bool AutoResolution = true;
     int ResolutionScale = 3;    // fixed: x the 3DS's
+    int TextFont = 0;           // 0 the game's letters, 1 RocknRoll One, 2 Reggae One (next start)
     int TextureFilter = 0;      // Azahar's texture filters: 0 none, 1 Anime4K, 2 bicubic, 3 ScaleForce, 4 xBRZ, 5 MMPX
     bool AsyncShaders = false;  // compile in the background (may flash the touch screen while compiling)
 

@@ -33,6 +33,8 @@ void Put16(std::vector<uint8_t>& v, size_t at, uint16_t x) {
     v[at + 1] = uint8_t(x >> 8);
 }
 
+}  // namespace
+
 // ---- Yaz0 ----
 std::vector<uint8_t> Yaz0Decode(const std::vector<uint8_t>& in) {
     if (in.size() < 16 || std::memcmp(in.data(), "Yaz0", 4) != 0) return {};
@@ -64,6 +66,8 @@ std::vector<uint8_t> Yaz0Decode(const std::vector<uint8_t>& in) {
     }
     return out.size() == size ? out : std::vector<uint8_t>{};
 }
+
+namespace {
 
 // Compressed again (greedy matching over hash chains), so the archive stays
 // about the size the game expects to load.
