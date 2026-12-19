@@ -26,6 +26,8 @@ Setting up
 The game's messages are saved in albw.log next to albw.exe (start it with
 --console to see them in a window), and if the game crashes, albw.log says
 where. If something goes wrong, send albw.log (and log\albw_gpu_log.txt).
+Starting the game again keeps the last run's log as albw.previous.log: after a
+crash and a restart, that's the one to send.
 
 "Run self-test.bat" plays through the main features by itself (on a copy of
 your saves) for about 10 minutes and opens a report: handy to check a new PC
@@ -55,24 +57,24 @@ Circle Pad        W A S D             left stick
 D-pad             arrow keys          D-pad
 A B X Y           K J I U             A B Y X (Xbox labels)
 L R               Q E                 LB RB
-ZL ZR             1 3                 -
 Start Select      Enter Backspace     Start Back   (Select opens the Items menu)
+
+Start opens the pause menu: Items (X or Y puts an item on that button), Gear,
+the Map (zoom with ZL/ZR or the mouse wheel, Y switches world) and Saves
+(three quick-save slots). L and R change page; B or Start close it. To get the
+game's own pause instead, turn off Esc > Game > "Start opens the port's pause
+menu".
 
 The touch screen, without a touch screen
   Touch           mouse click         right stick moves a pointer, RT touches
                                       (hold RT to drag, e.g. a pin onto the map)
-  Items menu      R                   (Select also works)
-  Gear menu       G
-  Irene's bell    B (or click the bell beside the rupees)   LT
+  Items menu      1                   (Select also works)
+  Gear menu       2
+  Irene's bell    3 (or click the bell beside the rupees)   LT
   Zoom the map    M
   Show the whole touch screen   Tab   right stick click
 Moving the right stick brings the touch screen up with the pointer; it goes
 away again after a few seconds. Press Items or Gear again to close the menu.
-
-Start opens the pause menu (single-screen layout, in the field): Items,
-Collection, Map and Save; L / R move between them, B or Start goes back. The
-Save page has the save-state slots and the game's own pause screen
-(Continue / Quit).
 
 F1   change layout (single screen > stacked > side by side > top only)
 F2   enhanced look on/off
@@ -90,9 +92,9 @@ In the single-screen layout the top screen is the picture while you play,
 with a HUD laid out like other Zelda games: hearts top-left, the X / Y / B
 buttons top-right in a diamond with the game's A-button prompt below them,
 rupees bottom-left beside the energy gauge, and the map bottom-right. The
-buttons, rupees and map are taken from the touch screen (you can click them);
-each shows only when the touch screen shows it, and the rupees and map step
-aside while a message window is open. When the game puts something on the
+buttons, rupees and the overworld map are drawn from the game's own pictures
+(you can click the buttons); each shows only when the touch screen shows it,
+and the rupees and map step aside while a message window is open. When the game puts something on the
 touch screen (the Items and Gear menus, the title and file select), both
 screens are shown side by side. Tab (or the right stick click) switches
 between the two views whenever you want.

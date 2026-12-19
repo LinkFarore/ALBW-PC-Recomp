@@ -8,12 +8,19 @@
 #pragma once
 
 #include "albw_context.h"
+#include "albw_game_state.h"
 #include "albw_gpu.h"
 
 #include <optional>
+#include <string>
+#include <vector>
 #include <utility>
 
 namespace albw {
+
+class UiAtlas;
+class PauseMenu;
+struct UiArtList;
 
 enum class LayoutKind { Single, Stacked, SideBySide, TopOnly };
 
@@ -24,6 +31,7 @@ struct HudVisibility {
     float Rupees = 1, X = 1, Y = 1, B = 1, Map = 1;
     float Bell = 1;         // Irene's bell on the bottom bar (once the player has it)
     float DungeonMap = 0;   // 1: the map is a dungeon's (blue stone, floor list), not the field's
+    bool BellBlocked = false;  // the game marks the bell "can't warp from here"
 };
 
 struct LayoutState {
@@ -45,17 +53,35 @@ struct LayoutState {
     // whole touch screen is shown; Pressed while it touches.
     bool PointerShown = false, PointerPressed = false;
     float PointerX = 160, PointerY = 120;
-    // The pause menu (albw_pause.h): its page (-1 closed), and whether the
-    // game shows that page's screen yet.
-    int PausePage = -1;
-    bool PauseReady = false;
+    // The game's own hearts and A prompt stay where the 3DS has them (bottom
+    // left / bottom right): the rupees, the bell and the minimap move out of
+    // their way.
+    bool OriginalGameHud = false;
+    // The game's own art (albw_ui_atlas.h) and what the player has: with
+    // both, the field HUD is drawn from them; without (no atlas: the
+    // software renderer, or art missing), from pieces of the touch screen.
+    const UiAtlas* Art = nullptr;  // null: no art (or not all of it)
+    PlayerState Player;
+    // The HUD's button letters: the controller's (Xbox) rather than the
+    // 3DS's, after the player last used a controller.
+    bool PadButtonLetters = false;
+    // The pause menu while it's open (albw_pause.h): drawn over the dimmed
+    // picture instead of the HUD.
+    const PauseMenu* Pause = nullptr;
     bool TouchOverlay() const { return (Context != UiContext::Field) != UserToggle; }
 };
 
 albw_gpu::ScreenLayout ComputeLayout(const LayoutState& state, int width, int height);
 
+// The game art the field HUD draws with (for UiAtlas::Build), and whether
+// an atlas has all of it that the HUD can't do without.
+// `lettering`: the window's height over 1080 (0.75..1.5), so the port's
+// letters are drawn near the size they're shown at.
+UiArtList HudArt(float lettering = 1.0f);
+bool HudArtComplete(const UiAtlas& art);
+
 // A window point to bottom-screen (touch) coordinates, if it lands on
-// something drawn from the bottom screen.
+// something drawn from the bottom screen or on a HUD piece standing for it.
 std::optional<std::pair<int, int>> WindowToTouch(const albw_gpu::ScreenLayout& layout, float x, float y);
 // Whether the whole touch screen is drawn (an overlay or a two-screen
 // layout): then every part of it can be touched.

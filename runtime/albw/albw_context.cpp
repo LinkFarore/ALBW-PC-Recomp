@@ -40,6 +40,7 @@ UiState ProbeUi(Oot3dNativeGame::NativeA32Memory& memory) {
     if (!memory.Read32(ui, &vtable) || vtable != region.LowerUiVtable) return state;
     if (!memory.Read8(ui + kLowerUiMode, &mode)) return state;
     state.Mode = mode;
+    state.Scene = scene, state.LowerUi = ui;
     state.Context = mode == kModeField || mode == kModeFieldEarly ? UiContext::Field : UiContext::Menu;
     uint8_t message = 0;
     state.MessageOpen = memory.Read8(scene + kSceneMessageOpen, &message) && message == 1;

@@ -12,9 +12,10 @@ Pull requests that contain any of it are closed. `.gitignore` covers the usual p
 ## Reporting bugs
 
 Use the bug report form. The most useful things are `albw.log` from the game's folder
-(after a crash it says where), your graphics card and driver, and where in the game it
-happened. "Run self-test.bat" plays through the main features by itself and writes
-`selftest/report.html`; attach it if you can.
+(after a crash it says where; `albw.previous.log` if the game was started again since),
+your graphics card and driver, and where in the game it happened. "Run self-test.bat"
+plays through the main features by itself and writes `selftest/report.html`; attach it
+if you can.
 
 ## Code
 

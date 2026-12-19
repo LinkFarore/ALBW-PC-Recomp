@@ -75,6 +75,13 @@ bool RomFsPatcher::Open(const std::filesystem::path& image, uint64_t viewOffset,
     return true;
 }
 
+std::vector<std::string> RomFsPatcher::FilesUnder(const std::string& folder) const {
+    std::vector<std::string> out;
+    for (auto it = mFiles.lower_bound(folder); it != mFiles.end() && it->first.compare(0, folder.size(), folder) == 0; ++it)
+        out.push_back(it->first);
+    return out;
+}
+
 std::optional<std::pair<uint64_t, uint64_t>> RomFsPatcher::Find(const std::string& path) const {
     const auto it = mFiles.find(path);
     if (it == mFiles.end()) return std::nullopt;
@@ -123,9 +130,6 @@ void RomFsPatcher::Apply(uint64_t viewOffset, std::span<uint8_t> bytes) const {
 
 // ---- The HUD layout ------------------------------------------------------------
 
-namespace {
-
-// Files in a SARC archive: name -> (offset, size) inside the archive.
 std::map<std::string, std::pair<uint32_t, uint32_t>> SarcFiles(const std::vector<uint8_t>& d) {
     std::map<std::string, std::pair<uint32_t, uint32_t>> out;
     if (d.size() < 0x20 || std::memcmp(d.data(), "SARC", 4) != 0) return out;
@@ -144,6 +148,8 @@ std::map<std::string, std::pair<uint32_t, uint32_t>> SarcFiles(const std::vector
     }
     return out;
 }
+
+namespace {
 
 // Pane name -> offset of its section inside a FLYT layout.
 std::map<std::string, uint32_t> FlytPanes(const uint8_t* d, uint32_t size) {

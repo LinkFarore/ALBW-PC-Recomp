@@ -37,12 +37,24 @@ std::optional<std::pair<int, int>> TouchInput::Update(const ActionSet& held, flo
     }
 
     // The pointer.
-    const float tilt = std::hypot(rx, ry);
-    const bool moving = tilt > 0.2f;
+    // A resting thumb or a worn stick mustn't bring the touch screen up: a
+    // real push (past 0.35, for a few frames) does.  Once moving, the
+    // pointer keeps going down to the dead zone (0.2), so slowing down to
+    // aim or turning back doesn't stop it.
+    constexpr float kDeadZone = 0.2f, kStart = 0.35f;
+    const float tilt = std::min(1.0f, std::hypot(rx, ry));
+    if (mStickMoving) {
+        mStickMoving = tilt > kDeadZone;
+        mTiltFrames = 0;
+    } else {
+        mTiltFrames = tilt > kStart ? mTiltFrames + 1 : 0;
+        mStickMoving = mTiltFrames >= 4;
+    }
+    const bool moving = mStickMoving;
     const bool tapHeld = held[int(Action::Tap)];
     if (moving) {
-        // Slow near the centre for aiming, fast at the edge.
-        const float k = kPointerSpeed * tilt;
+        // From nothing at the dead zone (fine aiming) to full speed at the edge.
+        const float k = kPointerSpeed * (tilt - kDeadZone) / (1 - kDeadZone);
         mX = std::clamp(mX + rx * k, 0.0f, 319.0f);
         mY = std::clamp(mY + ry * k, 0.0f, 239.0f);
     }

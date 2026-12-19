@@ -98,6 +98,7 @@ Settings LoadSettings(const std::filesystem::path& path) {
     }
     if (auto b = j.value("behaviour", Json::object()); b.is_object()) {
         Get(b, "pause_in_menu", s.PauseInMenu);
+        Get(b, "port_pause_menu", s.PortPauseMenu);
         Get(b, "full_play_coins", s.FullPlayCoins);
         Get(b, "check_for_updates", s.CheckForUpdates);
         Get(b, "language", s.Language);
@@ -113,11 +114,91 @@ Settings LoadSettings(const std::filesystem::path& path) {
             Get(*it, "pad", b.Pad);
             s.Input[i] = std::move(b);
         }
+        // 0.9.6 moved Items / Gear / Bell from R / G / B to 1 / 2 / 3 (which
+        // ZL and ZR had).  Settings that still have all five old keys get
+        // the new ones; any key the player chose is left alone.
+        auto keys = [&](Action a) -> std::vector<int>& { return s.Input[int(a)].Keys; };
+        constexpr int k1 = 30, k3 = 32, kR = 21, kG = 10, kB = 5;  // SDL scancodes
+        if (keys(Action::ZL) == std::vector{k1} && keys(Action::ZR) == std::vector{k3} &&
+            keys(Action::Items) == std::vector{kR} && keys(Action::Gear) == std::vector{kG} &&
+            keys(Action::Bell) == std::vector{kB}) {
+            const InputBindings defaults = DefaultBindings();
+            const Action moved[] = {Action::ZL, Action::ZR, Action::Items, Action::Gear, Action::Bell};
+            for (Action a : moved) keys(a).clear();
+            // A new key another action already has (bound by the player)
+            // stays with it; that shortcut keeps its old key instead.
+            auto taken = [&](int key) {
+                for (int i = 0; i < kActionCount; ++i)
+                    if (std::find(s.Input[i].Keys.begin(), s.Input[i].Keys.end(), key) != s.Input[i].Keys.end())
+                        return true;
+                return false;
+            };
+            const int old[] = {k1, k3, kR, kG, kB};
+            for (int i = 0; i < 5; ++i) {
+                const auto& want = defaults[int(moved[i])].Keys;
+                const bool free = std::none_of(want.begin(), want.end(), taken);
+                keys(moved[i]) = free ? want : std::vector{old[i]};
+            }
+        }
     }
     return s;
 }
 
-bool SaveSettings(const Settings& s, const std::filesystem::path& path) {
+namespace {
+
+// What a command-line option can set, in groups that change together
+// (--scale sets both the scale and Auto).
+enum OverrideGroup { kResolution, kLayout, kFullscreen, kVsync, kLanguage, kEnhance, kGroupCount };
+
+bool Same(int g, const Settings& a, const Settings& b) {
+    switch (g) {
+    case kResolution: return a.ResolutionScale == b.ResolutionScale && a.AutoResolution == b.AutoResolution;
+    case kLayout: return a.Layout == b.Layout;
+    case kFullscreen: return a.Fullscreen == b.Fullscreen;
+    case kVsync: return a.Vsync == b.Vsync;
+    case kLanguage: return a.Language == b.Language;
+    case kEnhance: return a.Enhance == b.Enhance;
+    }
+    return true;
+}
+
+void Copy(int g, Settings& to, const Settings& from) {
+    switch (g) {
+    case kResolution: to.ResolutionScale = from.ResolutionScale, to.AutoResolution = from.AutoResolution; break;
+    case kLayout: to.Layout = from.Layout; break;
+    case kFullscreen: to.Fullscreen = from.Fullscreen; break;
+    case kVsync: to.Vsync = from.Vsync; break;
+    case kLanguage: to.Language = from.Language; break;
+    case kEnhance: to.Enhance = from.Enhance; break;
+    }
+}
+
+Settings gLoaded, gOverride;
+bool gOverridden[kGroupCount] = {}, gTouched[kGroupCount] = {};
+
+}  // namespace
+
+void SetCommandLineOverrides(const Settings& before, const Settings& after) {
+    gLoaded = before;
+    gOverride = after;
+    for (int g = 0; g < kGroupCount; ++g) {
+        gOverridden[g] = !Same(g, before, after);
+        gTouched[g] = false;
+    }
+}
+
+void NoteSettings(const Settings& live) {
+    for (int g = 0; g < kGroupCount; ++g)
+        if (gOverridden[g] && !gTouched[g] && !Same(g, live, gOverride)) gTouched[g] = true;
+}
+
+bool SaveSettings(const Settings& live, const std::filesystem::path& path) {
+    NoteSettings(live);
+    Settings s = live;
+    // A group the command line set, and the player hasn't changed during
+    // this run, keeps the values from the file.
+    for (int g = 0; g < kGroupCount; ++g)
+        if (gOverridden[g] && !gTouched[g]) Copy(g, s, gLoaded);
     Json j;
     j["display"] = {{"layout", LayoutId(s.Layout)},
                     {"fullscreen", s.Fullscreen},
@@ -141,7 +222,8 @@ bool SaveSettings(const Settings& s, const std::filesystem::path& path) {
                 {"original", s.OriginalHud}};
     j["texture_packs"] = {{"enabled", s.CustomTextures}, {"dump", s.DumpTextures}};
     j["audio"] = {{"volume", s.Volume}, {"mute", s.Mute}};
-    j["behaviour"] = {{"pause_in_menu", s.PauseInMenu}, {"show_fps", s.ShowFps}, {"full_play_coins", s.FullPlayCoins},
+    j["behaviour"] = {{"pause_in_menu", s.PauseInMenu}, {"port_pause_menu", s.PortPauseMenu},
+                      {"show_fps", s.ShowFps}, {"full_play_coins", s.FullPlayCoins},
                          {"check_for_updates", s.CheckForUpdates}, {"language", s.Language}};
     Json controls = Json::object();
     for (int i = 0; i < kActionCount; ++i)

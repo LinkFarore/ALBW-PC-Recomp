@@ -63,6 +63,8 @@ private:
     // The pointer.
     float mX = 160, mY = 120;
     int mIdleFrames = 0;
+    int mTiltFrames = 0;        // how long the right stick has been pushed past the start (0.35)
+    bool mStickMoving = false;  // the right stick is moving the pointer
     bool mShownForPointer = false;
 };
 

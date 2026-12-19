@@ -61,7 +61,7 @@ Then `tools/prepare.py DUMP WORK --region <region> --suffix <region>` recompiles
 
 ## Building
 
-Linux (development):
+Linux (the release build is made this way, natively with clang 18):
 
 ```
 python3 tools/prepare.py usa.cci work --region usa --suffix usa   # into work/generated
@@ -69,9 +69,16 @@ python3 tools/prepare.py eur.cci work-eur --region eur --suffix eur  # optional,
 cmake -S . -B build -G Ninja -DALBW_GENERATED_DIR=work/generated \
   -DALBW_GENERATED_DIR_EUR=work-eur/generated \
   -DAZAHAR_BUILD_DIR=/path/to/azahar/build -DALBW_AZAHAR_LIBRETRO=OFF \
-  -DALBW_ENABLE_VULKAN=ON -DALBW_BUILD_GAME=ON -DSDL2_DIR=/path/to/SDL2/lib/cmake/SDL2
-ninja -C build albw albw-headless
+  -DALBW_ENABLE_VULKAN=ON -DALBW_BUILD_GAME=ON -DALBW_SDL2_FROM_AZAHAR=ON \
+  -DALBW_BUILD_DIFFTEST=OFF -DALBW_GENERATED_OPT=-O2
+ninja -C build albw
 ```
+
+The Azahar tree for it is a plain Linux build of the same commit with the same
+patches (`-DENABLE_QT=OFF -DENABLE_LIBRETRO=OFF -DENABLE_OPENGL=OFF -DENABLE_VULKAN=ON
+-DENABLE_LTO=OFF -DUSE_SYSTEM_SDL2=OFF`); only its static libraries are needed (the
+list is in `CMakeLists.txt`). The program links the C++ runtime statically; it needs
+the glibc of the system it was built on (2.38 on Ubuntu 24.04) or newer.
 
 The GPU links Azahar's `video_core` from an Azahar build tree (commit 219d743a, built
 with `-DENABLE_VULKAN=ON -DENABLE_LTO=OFF`). Generated code builds at `-O0` by
@@ -90,7 +97,8 @@ use the static SDL2 from the Azahar build tree.
 ## Releases
 
 `tools/package_release.sh BUILD_DIR` makes `dist/ALBW-PC-Recomp-vX.Y.Z-windows-x64.zip`
-(the stripped program, README, licences, the self-test launcher) and keeps the
-unstripped exe next to it: crash reports in `albw.log` give `albw.exe+0x...` offsets,
+from a Windows build, or `dist/ALBW-PC-Recomp-vX.Y.Z-linux-x64.tar.gz` from a Linux one
+(the stripped program, README, licences, the self-test launcher), and keeps the
+unstripped program next to it: crash reports in `albw.log` give `albw.exe+0x...` offsets,
 which `llvm-symbolizer --obj=<unstripped exe> 0x140000000+offset` turns into function
 names.

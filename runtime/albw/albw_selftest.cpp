@@ -69,6 +69,8 @@ public:
         si.hStdOutput = outWrite;
         si.hStdError = err;
         SetEnvironmentVariableW(L"ALBW_NO_CRASH_DIALOG", L"1");
+        // A name box (a new file) gets a name at once instead of waiting.
+        SetEnvironmentVariableW(L"ALBW_KEYBOARD_TEXT", L"Link");
         const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr,
                                        exe.parent_path().wstring().c_str(), &si, &mProcess);
         CloseHandle(inRead);
@@ -87,6 +89,7 @@ public:
             close(in[1]);
             close(out[0]);
             setenv("ALBW_NO_CRASH_DIALOG", "1", 1);
+            setenv("ALBW_KEYBOARD_TEXT", "Link", 1);  // a name box gets a name at once
             std::vector<std::string> all{exe.string()};
             all.insert(all.end(), args.begin(), args.end());
             std::vector<char*> argv;
@@ -507,9 +510,14 @@ int SelfTest::Run() {
     std::error_code ec;
     fs::remove_all(mDir, ec);
     fs::create_directories(mDir / "save", ec);
-    // The test plays on a copy of the saves.
-    for (const auto& e : fs::directory_iterator(mBase / "save", ec))
-        if (e.is_regular_file()) fs::copy_file(e.path(), mDir / "save" / e.path().filename(), ec);
+    // The test plays on a copy of the saves.  A fresh install has none: then
+    // there is no file to go into, and the in-game steps wait for one.
+    bool haveSaves = false;
+    for (const auto& e : fs::directory_iterator(mBase / "save", ec)) {
+        if (!e.is_regular_file()) continue;
+        fs::copy_file(e.path(), mDir / "save" / e.path().filename(), ec);
+        if (e.path().filename().string().rfind("Save_", 0) == 0) haveSaves = true;
+    }
 
 #ifdef _WIN32
     wchar_t exeName[MAX_PATH];
@@ -543,7 +551,11 @@ int SelfTest::Run() {
         if (NotBlack(Shot("02-file-select"), "The file select")) Note(Result::Pass, "The file select appeared.");
     }
 
-    if (!mStopped) {
+    if (!mStopped && !haveSaves) {
+        Begin("Into the game (the last file played)");
+        Note(Result::Skip, "No saves yet, so there's no file to go into. Play until the game has saved once, "
+                           "then run the self-test again for the in-game checks.");
+    } else if (!mStopped) {
         Begin("Into the game (the last file played)");
         Do("act a 6");
         Do("follow 240");
@@ -696,7 +708,8 @@ void SelfTest::WriteReport(double seconds) {
         std::ifstream log(mDir / "game.log");
         std::string line;
         while (std::getline(log, line)) {
-            if (line.rfind("[gpu] Vulkan:", 0) == 0) mGpu = line.substr(14);
+            // (On Linux a colour code from the line before may lead it.)
+            if (const size_t at = line.find("[gpu] Vulkan:"); at != std::string::npos) mGpu = line.substr(at + 14);
             if (line.rfind("[crash]", 0) == 0 || line.find("fatal") != std::string::npos ||
                 line.find("the game stopped") != std::string::npos)
                 crashLines.push_back(line);
@@ -705,7 +718,10 @@ void SelfTest::WriteReport(double seconds) {
     int pass = 0, warn = 0, fail = 0, skipped = 0;
     for (const auto& s : mSteps)
         (s.Outcome == Result::Fail ? fail : s.Outcome == Result::Warn ? warn : s.Outcome == Result::Skip ? skipped : pass)++;
-    const char* verdict = fail ? "Problems found" : warn ? "Passed with warnings" : "All tests passed";
+    const char* verdict = fail      ? "Problems found"
+                          : warn    ? "Passed with warnings"
+                          : skipped ? "Passed (some steps weren't run)"
+                                    : "All tests passed";
     const char* verdictClass = fail ? "fail" : warn ? "warn" : "pass";
 
     std::ofstream o(mDir / "report.html");

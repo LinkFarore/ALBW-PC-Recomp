@@ -1,7 +1,12 @@
 // See albw_layout.h.
 #include "albw_layout.h"
 
+#include "albw_pause.h"
+#include "albw_ui_atlas.h"
+#include "albw_ui_draw.h"
+
 #include <algorithm>
+#include <set>
 #include <array>
 #include <cmath>
 #include <tuple>
@@ -125,8 +130,10 @@ void AddFieldHud(ScreenLayout& l, float s, float ox, float oy, const LayoutState
     alpha = vis.Rupees;
     {
         ScreenRect r = Place(kRupees, 0, 0, ring);
-        r.X = X(46);
-        r.Y = Y(240 - 5) - r.H;
+        // Beside the energy gauge, or top-left when the game's own HUD keeps
+        // the hearts at the bottom.
+        r.X = state.OriginalGameHud ? X(8) : X(46);
+        r.Y = state.OriginalGameHud ? Y(5) : Y(240 - 5) - r.H;
         r.Shape = Mask::RoundRect;
         r.Radius = 4 * s;
         push(Solid(r.X - s, r.Y - s, r.W + 2 * s, r.H + 2 * s, kShadow, Mask::RoundRect, 5 * s));
@@ -138,8 +145,8 @@ void AddFieldHud(ScreenLayout& l, float s, float ox, float oy, const LayoutState
     alpha = vis.Bell * vis.Rupees;
     {
         ScreenRect r = Place(kBell, 0, 0, ring * 1.15f);
-        r.X = X(46) + (kRupees.X1 - kRupees.X0) * ring + 5 * s;
-        r.Y = Y(240 - 5) - r.H;
+        r.X = (state.OriginalGameHud ? X(8) : X(46)) + (kRupees.X1 - kRupees.X0) * ring + 5 * s;
+        r.Y = state.OriginalGameHud ? Y(5) : Y(240 - 5) - r.H;
         r.Shape = Mask::RoundRect;
         r.Radius = 4 * s;
         push(Solid(r.X - s, r.Y - s, r.W + 2 * s, r.H + 2 * s, kShadow, Mask::RoundRect, 5 * s));
@@ -154,7 +161,8 @@ void AddFieldHud(ScreenLayout& l, float s, float ox, float oy, const LayoutState
         const float scale = 0.5f * s * state.MinimapScale;
         ScreenRect r = Place(dungeon ? kDungeonMap : kMap, 0, 0, scale, state.MinimapOpacity);
         r.X = X(400 - 7) - r.W;
-        r.Y = Y(240 - 7) - r.H;
+        // Above the game's A prompt when it stays bottom-right.
+        r.Y = Y(240 - (state.OriginalGameHud ? 46 : 7)) - r.H;
         r.Shape = Mask::RoundRect;
         r.Radius = 5 * s;
         const float f = 1.5f * s;
@@ -178,43 +186,235 @@ void AddFieldHud(ScreenLayout& l, float s, float ox, float oy, const LayoutState
     }
 }
 
-// The pause menu's pages over the dimmed picture (the tabs and the Save
-// page are drawn by the frontend with Dear ImGui, albw_pause.cpp).
-void AddPauseMenu(ScreenLayout& l, const LayoutState& state, float W, float H) {
-    using albw_gpu::Mask;
-    l.Extra.push_back(Solid(0, 0, W, H, 0xC8000000, Mask::None));
-    if (!state.PauseReady || state.PausePage == 3) return;
-    const float u = H / 1080.0f;
-    const float top = 135 * u, bottom = H - 80 * u, avail = bottom - top;
-    auto framed = [&](int screen, const Crop& c, float x, float y, float scale) {
-        const float sw = screen == 1 ? kBottomW : kTopW, sh = screen == 1 ? kBottomH : kTopH;
-        ScreenRect r;
-        r.X = x, r.Y = y, r.W = (c.X1 - c.X0) * scale, r.H = (c.Y1 - c.Y0) * scale;
-        r.SrcX0 = c.X0 / sw, r.SrcX1 = c.X1 / sw, r.SrcY0 = c.Y0 / sh, r.SrcY1 = c.Y1 / sh;
-        r.Shape = Mask::RoundRect;
-        r.Radius = 12 * u;
-        const float f = 7 * u;
-        l.Extra.push_back(Solid(r.X - f, r.Y - f, r.W + 2 * f, r.H + 2 * f, kGold, Mask::RoundRect, r.Radius + f));
-        l.Extra.push_back({screen, r});
-        return r;
+// The field HUD drawn from the game's own art and what the player has (see
+// LayoutState::Art), placed by the game's own layouts: the touch screen's
+// item button (Gm_SelectItemRootBtn) for X, Y, B and the bell, and the
+// top-screen rupee counter (Gm_RupeeT with its Gm_RupeeNum digits).  Each
+// group keeps its layout's proportions and offsets; only where it goes and
+// how large it is are the port's (the places AddFieldHud uses).  Which
+// pieces show still follows the touch screen (HudVisibility).  The minimap
+// is still the touch screen's.
+void AddFieldHudArt(ScreenLayout& l, float s, float ox, float oy, const LayoutState& state) {
+    const HudVisibility& vis = state.Hud;
+    const PlayerState& player = state.Player;
+    const UiAtlas& art = *state.Art;
+    const Layout* button = art.FindLayout("Gm_SelectItemRootBtn");
+    const Layout* counter = art.FindLayout("Gm_RupeeT");
+    const Layout* digits = art.FindLayout("Gm_RupeeNum");
+    auto X = [&](float x) { return ox + x * s * state.TopStretch; };
+    auto Y = [&](float y) { return oy + y * s; };
+    float alpha = 1;
+    const float shadow = std::max(1.0f, 0.6f * s);  // drop shadow offset, window pixels
+    constexpr int kShadow = 1, kPicture = 2, kBoth = 3;  // which of a picture's passes to draw
+    // One picture: `key` in the atlas over the window rectangle; a texture
+    // whose layout UVs run to 2 is the left half of a symmetric picture
+    // (the game mirrors it), drawn with its mirror.  Snapped to whole pixels,
+    // with a soft shadow below.
+    auto draw = [&](std::string_view key, float x, float y, float w, float h, float opacity = 1.0f,
+                    bool mirrored = false, uint32_t tint = 0xFFFFFFFF, int passes = kBoth) {
+        const UiSprite* sp = art.Find(key);
+        if (!sp || alpha * opacity <= 0.01f) return;
+        const float x0 = std::round(x), y0 = std::round(y), x1 = std::round(x + w), y1 = std::round(y + h);
+        auto quad = [&](float qx, float qw, bool flip, uint32_t color, float dy, float o) {
+            ScreenQuad q;
+            q.Screen = albw_gpu::kUiAtlas;
+            q.Color = color;
+            q.Rect.X = qx, q.Rect.Y = y0 + dy, q.Rect.W = qw, q.Rect.H = y1 - y0;
+            q.Rect.Opacity = o * alpha;
+            q.Rect.SrcX0 = flip ? sp->U1 : sp->U0, q.Rect.SrcX1 = flip ? sp->U0 : sp->U1;
+            q.Rect.SrcY0 = sp->V0, q.Rect.SrcY1 = sp->V1;
+            l.Extra.push_back(q);
+        };
+        for (int pass = 0; pass < 2; ++pass) {
+            if (!(passes & (1 << pass))) continue;
+            const uint32_t color = pass == 0 ? 0xFF000000 : tint;
+            const float dy = pass == 0 ? shadow : 0, o = pass == 0 ? 0.4f * opacity : opacity;
+            if (!mirrored) {
+                quad(x0, x1 - x0, false, color, dy, o);
+            } else {
+                const float mid = std::round((x0 + x1) / 2);
+                quad(x0, mid - x0, false, color, dy, o);
+                quad(mid, x1 - mid, true, color, dy, o);
+            }
+        }
     };
-    // The touch screen without its bottom bar (the game's "Close", the tabs).
-    if (state.PausePage == 0 || state.PausePage == 1) {
-        const Crop page{0, 0, 320, 206};
-        const Crop description{0, 0, 400, 240};  // the top screen: the game's description of the item
-        const float gap = 40 * u;
-        // The page as large as fits beside a top screen 0.36 of its width.
-        float k = std::min(avail / (page.Y1 - page.Y0), (W - 3 * gap) / ((page.X1 - page.X0) * 1.62f));
-        const float pw = (page.X1 - page.X0) * k, dw = pw * 0.62f;
-        const float x0 = (W - pw - gap - dw) / 2;
-        framed(1, page, x0, top + (avail - (page.Y1 - page.Y0) * k) / 2, k);
-        const float dk = dw / (description.X1 - description.X0);
-        framed(0, description, x0 + pw + gap, top + (avail - (page.Y1 - page.Y0) * k) / 2, dk);
-    } else if (state.PausePage == 2) {
-        const Crop map{0, 0, 262, 206};  // the map with its zoom, Maiamai, pins and world buttons
-        const float k = std::min(avail / (map.Y1 - map.Y0), (W - 80 * u) / (map.X1 - map.X0));
-        framed(1, map, (W - (map.X1 - map.X0) * k) / 2, top + (avail - (map.Y1 - map.Y0) * k) / 2, k);
+    // A layout drawn with one of its panes' centre at (cx, cy), k window
+    // pixels per layout pixel.
+    struct Place {
+        const Layout* L;
+        float Cx, Cy, Lx, Ly, K;
+        float WX(float x) const { return Cx + (x - Lx) * K; }
+        float WY(float y) const { return Cy - (y - Ly) * K; }
+    };
+    auto placeAt = [](const Layout& lyt, const char* pane, float cx, float cy, float k) -> std::optional<Place> {
+        const LayoutPane* p = lyt.Find(pane);
+        if (!p) return std::nullopt;
+        const LayoutRect r = lyt.Rect(*p);
+        return Place{&lyt, cx, cy, r.CenterX(), r.CenterY(), k};
+    };
+    // A picture pane of the placed layout, with another texture if given.
+    // Its material's colour is kept where it's a plain tint (black colour
+    // black: the rupee plate's amber, the gem's black shadow); a material
+    // with a black colour too (the X/Y/B badges, which the game's touch
+    // screen recolours as it goes) is left as its texture.
+    auto pane = [&](const Place& at, const char* name, std::string_view texture = {}, float opacity = 1.0f,
+                    int passes = kBoth) {
+        const LayoutPane* p = at.L->Find(name);
+        if (!p) return;
+        const LayoutRect r = at.L->Rect(*p);
+        const std::string_view key = texture.empty() ? std::string_view(p->Texture) : texture;
+        const uint32_t tint = (p->Black & 0x00FFFFFF) == 0 ? (p->White | 0xFF000000) : 0xFFFFFFFF;
+        draw(key, at.WX(r.Left), at.WY(r.Top), r.Width() * at.K, r.Height() * at.K,
+             opacity * p->Alpha / 255.0f * ((p->White >> 24) / 255.0f), p->U[1] > 1.5f, tint, passes);
+    };
+    auto hotspot = [&](float cx, float cy, float d, int tx, int ty) {
+        if (alpha > 0.5f) l.Hotspots.push_back({cx - d / 2, cy - d / 2, d, d, tx, ty});
+    };
+
+    // The button diamond (positions as AddFieldHud): the item button
+    // layout, its socket about 70 pixels across at 720 lines.
+    if (button) {
+        const float k = 0.46f * s;
+        // The badges name the buttons the player presses: the game's 3DS
+        // letters on the keyboard (the game's messages use them), the
+        // controller's own on a pad (its top button is Y, its left X).
+        const bool pad = state.PadButtonLetters;
+        struct Socket {
+            float Cx, Cy, Alpha;
+            const char* Badge;
+            const char* Icon;
+            int TouchX, TouchY;  // where the touch screen has it (0: nothing to touch)
+        };
+        const Socket sockets[] = {
+            {346, 22, vis.X, pad ? "ISS_YbtnIcon_00" : "ISS_XbtnIcon_00",
+             ItemIcon(player.X.What, player.X.Level, player.X.Contents), 289, 76},
+            {314, 54, vis.Y, pad ? "ISS_XbtnIcon_00" : "ISS_YbtnIcon_00",
+             ItemIcon(player.Y.What, player.Y.Level, player.Y.Contents), 289, 140},
+            {378, 54, vis.B, "ISS_BbtnIcon_00", SwordIcon(uint8_t(player.SwordLevel)), 0, 0},
+        };
+        for (const Socket& b : sockets) {
+            alpha = b.Alpha;
+            const auto at = placeAt(*button, "P_Btn_00", X(b.Cx), Y(b.Cy), k);
+            if (!at) break;
+            pane(*at, "P_Btn_00");
+            if (b.Icon) pane(*at, "L_Item_00", b.Icon);
+            pane(*at, "P_BtnIcon_00", b.Badge);
+            if (b.TouchX) hotspot(X(b.Cx), Y(b.Cy), 64 * k, b.TouchX, b.TouchY);
+        }
     }
+
+    // Rupees: the game's top-screen counter, its plate's visible left edge
+    // beside the energy gauge (or top-left with the game's own HUD).
+    float plateRight = X(46);
+    alpha = player.RupeesValid ? vis.Rupees : 0.0f;
+    if (const LayoutPane* frame = counter ? counter->Find("P_Frame_00") : nullptr) {
+        const float k = 0.62f * s;
+        const LayoutRect fr = counter->Rect(*frame);
+        float left = fr.Left, right = fr.Right, bottom = fr.Bottom, top = fr.Top;
+        if (const UiSprite* sp = art.Find(frame->Texture); sp && sp->OpaqueX1 > sp->OpaqueX0) {
+            left = fr.Left + fr.Width() * sp->OpaqueX0 / sp->Width;
+            right = fr.Left + fr.Width() * sp->OpaqueX1 / sp->Width;
+            top = fr.Top - fr.Height() * sp->OpaqueY0 / sp->Height;
+            bottom = fr.Top - fr.Height() * sp->OpaqueY1 / sp->Height;
+        }
+        const float plateW = (right - left) * k, plateH = (top - bottom) * k;
+        const float px = state.OriginalGameHud ? X(8) : X(46);
+        const float py = state.OriginalGameHud ? Y(5) : Y(240 - 5) - plateH;
+        plateRight = px + plateW;
+        const Place at{counter, px + plateW / 2, py + plateH / 2, (left + right) / 2, (top + bottom) / 2, k};
+        // As the game draws it: the digit wheels (the L_Num_00 part, each
+        // digit where the part's overrides move it) behind the plate, whose
+        // four windows show them, then the gem over its own black shadow.
+        pane(at, "P_Frame_00", {}, 1.0f, kShadow);
+        const LayoutPane* part = counter->Find("L_Num_00");
+        if (part && digits && player.RupeesValid) {
+            // The part as Gm_RupeeT has it: centred, the same scale both
+            // ways, magnify 1 and only moves among its overrides (the Kimo
+            // counters' parts hide digits too, and would need those read).
+            const LayoutRect pr = counter->Rect(*part);
+            const float partScale = part->Width > 0 ? pr.Width() / part->Width : 1;
+            int value = std::clamp(player.Rupees, 0, 9999);
+            // P_Num_00 is the ones, P_Num_03 the thousands.
+            for (int i = 0; i < 4; ++i, value /= 10) {
+                const std::string name = "P_Num_0" + std::to_string(i);
+                const LayoutPane* d = digits->Find(name);
+                if (!d) continue;
+                const LayoutRect dr = digits->Rect(*d);
+                float dx = dr.CenterX(), dy = dr.CenterY();
+                if (const auto* o = part->FindOverride(name); o && o->Moves) dx += o->X - d->X, dy += o->Y - d->Y;
+                const float cx = pr.CenterX() + dx * partScale, cy = pr.CenterY() + dy * partScale;
+                const float w = dr.Width() * partScale * k, h = dr.Height() * partScale * k;
+                const std::string key = "RP_Num_01#" + std::to_string(value % 10);
+                draw(key, at.WX(cx) - w / 2, at.WY(cy) - h / 2, w, h, 1.0f, false, 0xFFFFFFFF, kPicture);
+            }
+        }
+        pane(at, "P_Frame_00", {}, 1.0f, kPicture);
+        pane(at, "P_RupeeIcn_01", "Rupee", 1.0f, kPicture);
+        pane(at, "P_RupeeIcn_00", "Rupee", 1.0f, kPicture);
+    }
+
+    // Irene's bell, right of the rupees, in a smaller item socket (on the
+    // touch screen it sits at the bottom bar's left end, mode 13 only).
+    alpha = player.HasBell() ? vis.Rupees * vis.Bell : 0.0f;
+    if (button) {
+        const float k = 0.33f * s;
+        const float d = 64 * k;
+        const float cx = plateRight + 4 * s + d / 2;
+        const float cy = state.OriginalGameHud ? Y(5) + d / 2 : Y(240 - 5) - d / 2;
+        if (const auto at = placeAt(*button, "P_Btn_00", cx, cy, k)) {
+            pane(*at, "P_Btn_00");
+            pane(*at, "L_Item_00", "II_Warp32_01");
+            // Where the bell can't be used, the game sets its "no" mark over
+            // the icon (Gm_CategoryIconBtn's P_Kinshi_00: 16 across a 32
+            // icon, 20 right and 6 up of its centre, alpha 160).
+            if (const LayoutPane* icon = button->Find("L_Item_00"); icon && vis.BellBlocked) {
+                const LayoutRect ir = button->Rect(*icon);
+                const float u = ir.Width() / 32;  // layout units per icon pixel
+                const float kx = at->WX(ir.CenterX() + 20 * u), ky = at->WY(ir.CenterY() + 6 * u);
+                const float ks = 16 * u * at->K;
+                // An alpha-only texture the material colours red, no shadow.
+                draw("II_Kinshi32_00", kx - ks / 2, ky - ks / 2, ks, ks, 160 / 255.0f, false, 0xFF0000FF, kPicture);
+            }
+            hotspot(cx, cy, d, 30, 226);
+        }
+    }
+
+    // The minimap: on the overworld, the game's own map picture around Link
+    // (sharp at any size, his head where he is) in the game's gold-cornered
+    // frame; elsewhere (dungeons, houses, caves) still the touch screen's
+    // (AddFieldHud's), which knows the rooms seen.
+    const char* mapKey = player.Course == kCourseFieldLight  ? "Map:FieldLight"
+                         : player.Course == kCourseFieldDark ? "Map:FieldDark"
+                                                             : nullptr;
+    const bool nativeMap = mapKey && player.PositionValid && art.Find(mapKey) && art.Find("SRC_WinFrame_02") &&
+                           vis.DungeonMap < 0.5f;
+    if (nativeMap && state.ShowMinimap && vis.Map > 0.01f) {
+        const float scale = 0.5f * s * state.MinimapScale;
+        const float w = std::round(176 * scale), h = std::round(150 * scale);
+        const float x = std::round(X(400 - 7) - w), y = std::round(Y(240 - (state.OriginalGameHud ? 46 : 7)) - h);
+        // About two areas across around Link (the map: 512 pixels, 2 a unit).
+        const float viewW = 136, viewH = viewW * h / w;
+        const float lx = 256 + 2 * player.PosX, ly = 256 + 2 * player.PosZ;
+        const float cx = std::clamp(lx, viewW / 2, 512 - viewW / 2), cy = std::clamp(ly, viewH / 2, 512 - viewH / 2);
+        UiPainter p(l, art);
+        p.SetOpacity(vis.Map * state.MinimapOpacity);
+        p.Rect(x - 2 * s, y - 1 * s, w + 4 * s, h + 4 * s, 0x60000000, 6 * s);
+        p.SpritePart(mapKey, (cx - viewW / 2) / 512, (cy - viewH / 2) / 512, (cx + viewW / 2) / 512,
+                     (cy + viewH / 2) / 512, x, y, w, h);
+        const int tunic = player.Level(Gear::Tunic);
+        const char* head = tunic == 3 ? "MapIcon16LinkB" : tunic == 4 ? "MapIcon16LinkR" : "MapIcon16LinkG";
+        const float hx = x + (lx - (cx - viewW / 2)) / viewW * w, hy = y + (ly - (cy - viewH / 2)) / viewH * h;
+        const float hs = 15 * s * std::sqrt(state.MinimapScale);
+        p.Rect(hx - hs * 0.62f, hy - hs * 0.62f, hs * 1.24f, hs * 1.24f, 0x90000000, hs * 0.62f);
+        p.SpriteFit(head, hx - hs / 2, hy - hs / 2, hs, hs);
+        p.SetOpacity(vis.Map * std::min(1.0f, state.MinimapOpacity + 0.1f));
+        p.NineSlice("SRC_WinFrame_02", "SRC_WinFrame_02#h", "SRC_WinFrame_02#v", "", x - 2 * s, y - 2 * s, w + 4 * s,
+                    h + 4 * s, 14 * s);
+    }
+    LayoutState rest = state;
+    rest.Hud.X = rest.Hud.Y = rest.Hud.B = rest.Hud.Rupees = rest.Hud.Bell = 0;
+    if (nativeMap) rest.Hud.Map = 0;
+    AddFieldHud(l, s, ox, oy, rest);
 }
 
 // The full touch screen's rectangle in the window, if it's drawn.
@@ -257,8 +457,9 @@ ScreenLayout ComputeLayout(const LayoutState& state, int width, int height) {
     case LayoutKind::Single: {
         const auto [s, ox, oy] = Fit(topW, kTopH, width, height);
         l.Top = {ox, oy, topW * s, kTopH * s};
-        if (state.PausePage >= 0) {
-            AddPauseMenu(l, state, float(width), float(height));
+        if (state.Pause && state.Art) {
+            UiPainter paint(l, *state.Art);
+            state.Pause->Draw(paint, float(width), float(height), state.Player);
             break;
         }
         if (state.TouchOverlay()) {
@@ -271,7 +472,10 @@ ScreenLayout ComputeLayout(const LayoutState& state, int width, int height) {
             l.Extra.push_back({1, ScreenRect{px + (topW + gap) * ps, py, kBottomW * ps, kBottomH * ps}});
             break;
         }
-        AddFieldHud(l, s, ox, oy, state);
+        if (state.Art && state.Player.Valid)
+            AddFieldHudArt(l, s, ox, oy, state);
+        else
+            AddFieldHud(l, s, ox, oy, state);
         break;
     }
     case LayoutKind::Stacked: {
@@ -296,6 +500,94 @@ ScreenLayout ComputeLayout(const LayoutState& state, int width, int height) {
     return l;
 }
 
+UiArtList HudArt(float lettering) {
+    const float k = std::clamp(lettering, 0.75f, 1.5f);
+    const std::string common = "Archive/Lyt_Common.arc", game = "Archive/Lyt_Game.arc";
+    UiArtList list;
+    std::set<std::string, std::less<>> added;
+    auto add = [&](const std::string& arc, const char* name) {
+        if (name && added.insert(name).second) list.Art.push_back({arc, name});
+    };
+    // Every item icon at every level, every bottle's contents; the swords.
+    for (int i = 0; i < int(Item::Count); ++i) {
+        const Item item = Item(i);
+        const bool bottle = item >= Item::Bottle1 && item <= Item::Bottle5;
+        for (uint8_t level = kRented; level <= kNice; ++level)
+            for (int c = 0; c <= (bottle ? int(BottleContents::PremiumMilk) : 0); ++c)
+                add(item == Item::Bell ? game : common, ItemIcon(item, level, BottleContents(c)));
+    }
+    for (uint8_t level = 2; level <= 5; ++level) add(common, SwordIcon(level));
+    for (const char* name : {"ISS_RootBtnOnOff", "ISS_XbtnIcon_00", "ISS_YbtnIcon_00", "ISS_BbtnIcon_00", "RP_Frame_00",
+                             "II_Warp32_01", "II_Kinshi32_00"})
+        add(game, name);
+    // The rupee gem: the 14x20 around it in a 16x32 texture, the size of the
+    // counter's gem pane.  The counter's digit wheel: RP_Num_01 is a 32x256
+    // strip of 23-pixel cells, "9 0 1 ... 9" (the game's Gm_RupeeNum_WaitN
+    // animations scroll it 23/256 a digit), each a white tile with a dark
+    // digit that the game inks dark brown (Gm_RupeeNum_ColorNormal sets the
+    // material's black colour to 76,35,0; the red of ColorCountStop isn't
+    // followed).
+    list.Art.push_back({game, "II_Rupy16x32_00", "Rupee", 1, 2, 14, 20});
+    for (int d = 0; d <= 9; ++d) {
+        UiArtRequest cell{game, "RP_Num_01", "RP_Num_01#" + std::to_string(d), 0, 23 * (d + 1), 32, 23};
+        cell.Black = 0x0000234C;
+        list.Art.push_back(std::move(cell));
+    }
+    for (const char* layout : {"Gm_SelectItemRootBtn", "Gm_RupeeT", "Gm_RupeeNum"})
+        list.Layouts.push_back({game, layout});
+    // The pause menu: the game's pause-screen plates (a left end, and a
+    // column of its middle to stretch), its cursor brackets, and lettering.
+    for (const char* plate : {"BtnPause_00", "BtnPause_01"}) {
+        add(game, plate);
+        list.Art.push_back({game, plate, std::string(plate) + "#mid", 29, 0, 2, 64});
+    }
+    add(game, "SRC_CursorLT_00");
+    // The game's gold-cornered window (its base, tinted, and its frame) as
+    // nine pieces: a corner, a column of its top edge, a row of its left
+    // edge, and the middle.
+    for (const char* window : {"SRC_WinFrameBase_00", "SRC_WinFrame_02"}) {
+        add(game, window);
+        list.Art.push_back({game, window, std::string(window) + "#h", 62, 0, 2, 64});
+        list.Art.push_back({game, window, std::string(window) + "#v", 0, 62, 64, 2});
+    }
+    list.Art.push_back({game, "SRC_WinFrameBase_00", "SRC_WinFrameBase_00#c", 62, 62, 2, 2});
+    add(game, "SRC_Heart_00");
+    add("Archive/Lyt_Menu.arc", "FileNumberBase");
+    // The map: the game's pictures of both overworlds (BCH textures), and
+    // Link's head in each tunic.
+    for (const char* world : {"FieldLight", "FieldDark"}) {
+        UiArtRequest map{std::string("World/Layout/MapTexture/Lyt_") + world + ".bch", world,
+                         std::string("Map:") + world};
+        map.Bch = 0;
+        list.Art.push_back(map);
+    }
+    for (const char* link : {"MapIcon16LinkG", "MapIcon16LinkB", "MapIcon16LinkR"}) add("Archive/Lyt_Field.arc", link);
+    // The Collection page (Lyt_Collect.arc's pictures).
+    const std::string collect = "Archive/Lyt_Collect.arc";
+    for (const char* name :
+         {"CIS_Sword_00", "CIS_Sword_01", "CIS_Sword_02", "CIS_Sword_03", "CIS_Shield_00", "CIS_Shield_01",
+          "CIS_Clothese_00", "CIS_Clothese_01", "CIS_Clothese_02", "CIS_Glove_00", "CIS_Glove_01", "CIS_Udewa_00",
+          "CIS_Udewa_01", "CIS_Boots_00", "CIS_Mizukaki_00", "CIS_Pendant_00", "CIS_Pendant_01", "CIS_Pendant_02",
+          "CIS_SubeSube_00", "CIS_Bee_00", "CIS_Torisetsu_00", "CIS_Heart_00", "CIS_Heart_01", "CIS_Heart_02",
+          "CIS_Heart_03", "II_Kinsuta32_00", "II_KimoB32_00", "II_KimoP32_00", "II_KimoY32_00", "CIS_Rupee_00"})
+        add(collect, name);
+    list.Fonts.push_back({"title", TextFont::ReggaeOne, 64 * k, 3.5f * k});
+    list.Fonts.push_back({"text", TextFont::RocknRollOne, 48 * k, 3.0f * k});
+    // Dark lettering on the game's parchment: no outline.
+    list.Fonts.push_back({"body", TextFont::RocknRollOne, 44 * k, 0.0f});
+    list.Fonts.push_back({"heading", TextFont::ReggaeOne, 60 * k, 0.0f});
+    return list;
+}
+
+bool HudArtComplete(const UiAtlas& art) {
+    for (const char* key : {"ISS_RootBtnOnOff", "ISS_XbtnIcon_00", "ISS_YbtnIcon_00", "ISS_BbtnIcon_00", "RP_Frame_00",
+                            "Rupee", "RP_Num_01#0", "RP_Num_01#9", "II_Warp32_01"})
+        if (!art.Find(key)) return false;
+    for (const char* layout : {"Gm_SelectItemRootBtn", "Gm_RupeeT", "Gm_RupeeNum"})
+        if (!art.FindLayout(layout)) return false;
+    return true;
+}
+
 bool WholeTouchScreenShown(const ScreenLayout& layout) { return WholeTouchRect(layout) != nullptr; }
 
 std::optional<std::pair<int, int>> WindowToTouch(const ScreenLayout& layout, float x, float y) {
@@ -306,6 +598,9 @@ std::optional<std::pair<int, int>> WindowToTouch(const ScreenLayout& layout, flo
         return std::pair{std::clamp(int(u * kBottomW), 0, int(kBottomW) - 1),
                          std::clamp(int(v * kBottomH), 0, int(kBottomH) - 1)};
     };
+    for (auto it = layout.Hotspots.rbegin(); it != layout.Hotspots.rend(); ++it)
+        if (x >= it->X && y >= it->Y && x < it->X + it->W && y < it->Y + it->H)
+            return std::pair{it->TouchX, it->TouchY};
     for (auto it = layout.Extra.rbegin(); it != layout.Extra.rend(); ++it) {
         if (it->Screen != 1) continue;
         if (auto p = hit(it->Rect)) return p;

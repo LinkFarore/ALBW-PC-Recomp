@@ -48,6 +48,9 @@ struct Settings {
 
     // Behaviour
     bool PauseInMenu = true;
+    // Start in the field opens the port's pause menu (albw_pause.h); off, the
+    // game's own pause (Continue / Quit).
+    bool PortPauseMenu = true;
     // The 3DS earns Play Coins (for Hint Ghosts) as you walk with it; a PC
     // can't, so the coins are kept full (300) instead.
     bool FullPlayCoins = true;
@@ -60,6 +63,14 @@ struct Settings {
 
 std::filesystem::path SettingsPath(const std::filesystem::path& baseDir);
 Settings LoadSettings(const std::filesystem::path& path);  // defaults for anything missing
-bool SaveSettings(const Settings& settings, const std::filesystem::path& path);
+bool SaveSettings(const Settings& s, const std::filesystem::path& path);
+
+// Command-line options are for one run: `before` is what was loaded, `after`
+// what the options made of it.  From then on SaveSettings writes the loaded
+// values for anything the options changed, unless the player changes it
+// during the run (in the menu, or with F1 / F2 / F11): NoteSettings, called
+// every frame, sees that, even if it's changed back again later.
+void SetCommandLineOverrides(const Settings& before, const Settings& after);
+void NoteSettings(const Settings& live);
 
 }  // namespace albw

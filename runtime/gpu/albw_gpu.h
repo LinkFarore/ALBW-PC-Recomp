@@ -43,12 +43,23 @@ struct ScreenRect {
     float Radius = 0, Softness = 1.5f;
 };
 
-// One quad in the window: a 3DS screen (or a crop of it), or a solid colour
-// (frames, shadows, dimming).
+// ScreenQuad::Screen for the port's own art (Gpu::SetUiAtlas).
+inline constexpr int kUiAtlas = 3;
+
+// One quad in the window: a 3DS screen (or a crop of it), a solid colour
+// (frames, shadows, dimming), or a piece of the UI atlas (Screen kUiAtlas:
+// Rect.Src* are atlas coordinates, 0..1, and Color tints it, 0xFFFFFFFF as is).
 struct ScreenQuad {
-    int Screen = 0;  // 0 top, 1 bottom, -1 solid colour
+    int Screen = 0;  // 0 top, 1 bottom, -1 solid colour, kUiAtlas
     ScreenRect Rect;
-    uint32_t Color = 0xFF000000;  // solid quads: 0xAABBGGRR
+    uint32_t Color = 0xFF000000;  // 0xAABBGGRR
+};
+
+// A place in the window that touches the touch screen at (TouchX, TouchY)
+// when clicked: the port's own HUD pieces stand for the touch screen's.
+struct TouchHotspot {
+    float X = 0, Y = 0, W = 0, H = 0;
+    int TouchX = 0, TouchY = 0;
 };
 
 struct ScreenLayout {
@@ -56,6 +67,8 @@ struct ScreenLayout {
     ScreenRect Top, Bottom;
     // Drawn after Top and Bottom, in order (single-screen composition).
     std::vector<ScreenQuad> Extra;
+    // Not drawn; checked before the quads (last first).
+    std::vector<TouchHotspot> Hotspots;
     // Optional look for the top screen (0 off .. 1): more contrast and colour
     // and a soft vignette.  The game's own lighting is unchanged.
     float Enhance = 0;
@@ -109,6 +122,16 @@ public:
         (void)guestBytes, (void)guestWidth, (void)guestHeight, (void)width, (void)height, (void)rgba;
     }
     virtual bool RestoreState(const std::vector<uint8_t>& state) = 0;
+    // The port's own 2D art (HUD and menu pieces decoded from the game's
+    // textures, and lettering): one RGBA8 image, straight alpha, top row
+    // first, drawn by kUiAtlas quads.  Replaces the previous one.  Waits for
+    // the GPU to finish what it has (a stall): call it at start, not while
+    // playing.  Hardware backends.
+    // False if it couldn't (no memory, or a backend without it).
+    virtual bool SetUiAtlas(uint32_t width, uint32_t height, const std::vector<uint32_t>& rgba) {
+        (void)width, (void)height, (void)rgba;
+        return false;
+    }
     // Development: skip drawing (command lists still run, transfers and fills
     // still happen) to get through long stretches quickly.  Software only.
     virtual void SetRendering(bool enabled) { (void)enabled; }

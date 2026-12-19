@@ -12,8 +12,10 @@
 #include <windows.h>
 #include <fcntl.h>
 #include <io.h>
+#include <share.h>
 #include <sys/stat.h>
 
+#include <string>
 #include <thread>
 
 namespace albw {
@@ -98,7 +100,32 @@ LONG WINAPI OnCrash(EXCEPTION_POINTERS* info) {
 }  // namespace
 
 void StartLogFile(const std::filesystem::path& path) {
-    gLogFd = _wopen(path.wstring().c_str(), _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, _S_IREAD | _S_IWRITE);
+    // Keep the previous run's log (a crash report is in it when the player
+    // starts again to see what happened).  A log that can't be moved aside
+    // or opened is still in use (another copy of the game is running): this
+    // run gets its own, albw-<process id>.log, rather than writing over it.
+    std::error_code ec;
+    auto previous = path;
+    previous.replace_extension(".previous" + path.extension().string());
+    bool inUse = false;
+    if (std::filesystem::exists(path, ec)) {
+        std::filesystem::rename(path, previous, ec);
+        inUse = bool(ec);
+    }
+    auto open = [](const std::filesystem::path& p) {
+        int fd = -1;
+        // Others may read it while the game runs, but not write to it.
+        _wsopen_s(&fd, p.wstring().c_str(), _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, _SH_DENYWR,
+                  _S_IREAD | _S_IWRITE);
+        return fd;
+    };
+    if (!inUse) gLogFd = open(path);
+    if (gLogFd < 0) {
+        auto own = path;
+        own.replace_filename(path.stem().string() + "-" + std::to_string(GetCurrentProcessId()) +
+                             path.extension().string());
+        gLogFd = open(own);
+    }
     if (gLogFd < 0) return;
     std::fflush(stdout);
     std::fflush(stderr);

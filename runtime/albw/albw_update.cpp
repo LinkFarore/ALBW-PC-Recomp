@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -21,6 +22,7 @@
 #endif
 
 #include <lodepng.h>
+#include <cryptopp/sha.h>
 
 #ifndef ALBW_UPDATE_REPO
 #define ALBW_UPDATE_REPO "LinkFarore/ALBW-PC-Recomp"
@@ -121,8 +123,11 @@ std::string LastError(const char* what) {
     return std::string(what) + " (error " + std::to_string(GetLastError()) + ")";
 }
 
-// GET `url` into `out` (redirects followed).  "" or an error.
+// GET `url` into `out` (redirects followed).  "" or an error.  `cancel`
+// stops it between reads (WinHTTP's synchronous calls mustn't have their
+// handle closed from another thread).
 std::string HttpGet(const std::string& url, std::vector<uint8_t>& out, const wchar_t* accept,
+                    const std::atomic<bool>& cancel,
                     const std::function<void(uint64_t done, uint64_t total)>& progress = {}) {
     out.clear();
     std::wstring wurl = Wide(url);
@@ -174,6 +179,10 @@ std::string HttpGet(const std::string& url, std::vector<uint8_t>& out, const wch
         } else {
             if (haveLength) out.reserve(length);
             for (;;) {
+                if (cancel) {
+                    error = "cancelled";
+                    break;
+                }
                 DWORD available = 0;
                 if (!WinHttpQueryDataAvailable(request, &available)) {
                     error = LastError("the download was cut off");
@@ -213,13 +222,48 @@ fs::path ProgramPath() {
 
 #endif
 
+// A JSON field as a string / number, or the fallback when it's missing,
+// null or another type (GitHub sends null for an asset without a digest).
+std::string Str(const nlohmann::json& j, const char* key) {
+    const auto it = j.find(key);
+    return it != j.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+uint64_t U64(const nlohmann::json& j, const char* key) {
+    const auto it = j.find(key);
+    return it != j.end() && it->is_number_unsigned() ? it->get<uint64_t>() : 0;
+}
+
+std::string Lower(std::string s) {
+    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+#ifdef _WIN32
+std::string Sha256Hex(const std::vector<uint8_t>& data) {
+    CryptoPP::SHA256 hash;
+    uint8_t digest[CryptoPP::SHA256::DIGESTSIZE];
+    hash.CalculateDigest(digest, data.data(), data.size());
+    static const char* kHex = "0123456789abcdef";
+    std::string out;
+    for (uint8_t b : digest) out += kHex[b >> 4], out += kHex[b & 15];
+    return out;
+}
+#endif
+
 }  // namespace
 
 Updater::Updater(fs::path baseDir, std::string currentVersion)
     : mBase(std::move(baseDir)), mCurrent(std::move(currentVersion)) {}
 
 Updater::~Updater() {
-    if (mThread.joinable()) mThread.join();
+    if (mJob) {
+        // Waits only if the worker is unpacking or swapping files (it holds
+        // the lock then); a worker still on the network finishes by itself.
+        std::lock_guard lock(mJob->Lock);
+        mJob->OwnerGone = true;
+        mJob->Cancel = true;
+    }
+    if (mThread.joinable()) mThread.detach();
 }
 
 void Updater::CleanUp() {
@@ -236,6 +280,15 @@ std::string Updater::Latest() const {
     std::lock_guard lock(mMutex);
     return mLatest;
 }
+bool Updater::CanInstall() const {
+    std::lock_guard lock(mMutex);
+    return !mAssetUrl.empty() && mAssetSha256.size() == 64 && CompareVersions(mLatest, mCurrent) > 0;
+}
+uint64_t Updater::DownloadSize() const {
+    std::lock_guard lock(mMutex);
+    return mAssetSize;
+}
+float Updater::Progress() const { return mJob ? mJob->Progress.load() : 0.0f; }
 std::string Updater::Notes() const {
     std::lock_guard lock(mMutex);
     return mNotes;
@@ -255,9 +308,18 @@ void Updater::Fail(const std::string& error) {
     mState = State::Failed;
 }
 
-void Updater::Run(void (Updater::*job)()) {
-    if (mThread.joinable()) mThread.join();
-    mThread = std::thread([this, job] { (this->*job)(); });
+void Updater::Run(void (Updater::*job)(Job&)) {
+    if (mThread.joinable()) mThread.join();  // the last one has finished (not Busy)
+    auto shared = std::make_shared<Job>();
+    mJob = shared;
+    mThread = std::thread([this, shared, job] {
+        try {
+            (this->*job)(*shared);
+        } catch (const std::exception& e) {
+            std::lock_guard lock(shared->Lock);
+            if (!shared->OwnerGone) Fail(std::string("Something went wrong with the update: ") + e.what() + ".");
+        }
+    });
 }
 
 void Updater::Check() {
@@ -268,38 +330,57 @@ void Updater::Check() {
 
 void Updater::Install() {
     if (Busy() || (mState != State::Available && mState != State::Failed)) return;
-    if (mAssetUrl.empty()) return;
-    mProgress = 0;
+    {
+        // Nothing to fetch, or nothing to check it against (the check said so).
+        std::lock_guard lock(mMutex);
+        if (mAssetUrl.empty() || mAssetSha256.size() != 64) return;
+    }
     mState = State::Downloading;
     Run(&Updater::DoInstall);
 }
 
-void Updater::DoCheck() {
+void Updater::DoCheck(Job& job) {
 #ifdef _WIN32
-    const char* override = std::getenv("ALBW_UPDATE_API");  // for testing
-    const std::string api =
-        override ? override : "https://api.github.com/repos/" ALBW_UPDATE_REPO "/releases/latest";
+    std::string api = "https://api.github.com/repos/" ALBW_UPDATE_REPO "/releases/latest";
+#ifdef ALBW_TEST_HOOKS
+    // Test builds only: a local feed in place of GitHub.
+    if (const char* feed = std::getenv("ALBW_UPDATE_API")) api = feed;
+#endif
     std::vector<uint8_t> body;
-    if (auto error = HttpGet(api, body, L"application/vnd.github+json"); !error.empty())
-        return Fail("Couldn't check for updates: " + error + ".");
+    const std::string error = HttpGet(api, body, L"application/vnd.github+json", job.Cancel);
+    std::lock_guard owner(job.Lock);
+    if (job.OwnerGone) return;
+    if (!error.empty()) return Fail("Couldn't check for updates: " + error + ".");
     const auto json = nlohmann::json::parse(body.begin(), body.end(), nullptr, false);
     if (json.is_discarded() || !json.is_object()) return Fail("Couldn't check for updates: an unexpected answer.");
-    const std::string tag = json.value("tag_name", "");
-    std::string url, name;
+    const std::string tag = Str(json, "tag_name");
+    std::string url, name, sha256;
+    uint64_t size = 0;
     if (auto assets = json.find("assets"); assets != json.end() && assets->is_array())
         for (const auto& a : *assets) {
-            const std::string n = a.value("name", "");
+            if (!a.is_object()) continue;
+            const std::string n = Str(a, "name");
             if (n.size() > 16 && n.compare(n.size() - 16, 16, "-windows-x64.zip") == 0) {
                 name = n;
-                url = a.value("browser_download_url", "");
+                url = Str(a, "browser_download_url");
+                size = U64(a, "size");
+                // GitHub publishes each asset's SHA-256 ("sha256:<hex>"); the
+                // download must match it before anything is replaced.
+                const std::string digest = Str(a, "digest");
+                sha256 = digest.rfind("sha256:", 0) == 0 ? Lower(digest.substr(7)) : "";
+                if (sha256.size() != 64 || sha256.find_first_not_of("0123456789abcdef") != std::string::npos)
+                    sha256.clear();
             }
         }
+    const std::string latest = tag.size() > 1 && (tag[0] == 'v' || tag[0] == 'V') ? tag.substr(1) : tag;
     {
         std::lock_guard lock(mMutex);
-        mLatest = tag.size() > 1 && (tag[0] == 'v' || tag[0] == 'V') ? tag.substr(1) : tag;
-        mNotes = json.value("body", "");
+        mLatest = latest;
+        mNotes = Str(json, "body");
         mAssetUrl = url;
         mAssetName = name;
+        mAssetSha256 = sha256;
+        mAssetSize = size;
         mError.clear();
     }
     if (tag.empty()) return Fail("Couldn't check for updates: no release found.");
@@ -307,27 +388,43 @@ void Updater::DoCheck() {
         mState = State::UpToDate;
         return;
     }
-    if (url.empty()) return Fail("Version " + mLatest + " is out, but without a Windows download yet.");
-    std::fprintf(stderr, "[update] version %s is available\n", mLatest.c_str());
+    std::fprintf(stderr, "[update] version %s is available\n", latest.c_str());
+    if (url.empty() || sha256.empty()) {
+        std::lock_guard lock(mMutex);
+        mError = url.empty() ? "There's no Windows download for it yet."
+                             : "It can't be installed from here (the download has no checksum to check it with).";
+        mState = State::ReleasesOnly;
+        return;
+    }
     mState = State::Available;
 #else
+    (void)job;
     Fail("Updating from inside the game is only on Windows for now: get the new version from the Releases page.");
 #endif
 }
 
-void Updater::DoInstall() {
+void Updater::DoInstall(Job& job) {
 #ifdef _WIN32
-    std::string url;
+    std::string url, expected;
     {
+        std::lock_guard owner(job.Lock);
+        if (job.OwnerGone) return;
         std::lock_guard lock(mMutex);
         url = mAssetUrl;
+        expected = mAssetSha256;
     }
     std::vector<uint8_t> zip;
-    auto error = HttpGet(url, zip, L"application/octet-stream", [this](uint64_t done, uint64_t total) {
-        if (total) mProgress = float(double(done) / double(total));
+    auto error = HttpGet(url, zip, L"application/octet-stream", job.Cancel, [&job](uint64_t done, uint64_t total) {
+        if (total) job.Progress = float(double(done) / double(total));
     });
+    // From here on the files change: quitting waits until this is done.
+    std::lock_guard owner(job.Lock);
+    if (job.OwnerGone) return;
     if (!error.empty()) return Fail("The download failed: " + error + ".");
-    mProgress = 1;
+    job.Progress = 1;
+    if (Sha256Hex(zip) != expected)
+        return Fail("The download doesn't match the release's checksum, so nothing was changed. "
+                    "Try again, or get the new version from the Releases page.");
 
     // Unpack everything (the release's top folder dropped) into update/staging/.
     const fs::path staging = mBase / "update" / "staging";
@@ -391,6 +488,7 @@ void Updater::DoInstall() {
     std::fprintf(stderr, "[update] installed version %s\n", Latest().c_str());
     mState = State::Ready;
 #else
+    (void)job;
     Fail("Updating from inside the game is only on Windows for now.");
 #endif
 }
@@ -398,7 +496,9 @@ void Updater::DoInstall() {
 bool Updater::Relaunch() {
 #ifdef _WIN32
     const fs::path program = ProgramPath();
-    std::wstring command = L"\"" + program.wstring() + L"\"";
+    // --after: the new program waits for this one to quit before it takes
+    // over the log and the save files.
+    std::wstring command = L"\"" + program.wstring() + L"\" --after " + std::to_wstring(GetCurrentProcessId());
     STARTUPINFOW startup{};
     startup.cb = sizeof startup;
     PROCESS_INFORMATION process{};

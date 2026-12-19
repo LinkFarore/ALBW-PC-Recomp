@@ -14,11 +14,11 @@
 //   D-pad        arrow keys      / d-pad
 //   A B X Y      K J I U         / A B Y X (Xbox labels: A confirms, B back; 3DS X/Y keep their places)
 //   L R          Q E             / LB RB
-//   ZL ZR        1 3             / -
+//   ZL ZR        -               / -  (the game doesn't use them)
 //   Start Select Enter Backspace / Start Back
 //   Touch        mouse on anything drawn from the touch screen;
 //                right stick moves a pointer over the touch screen, RT touches
-//   Items, Gear  R, G (taps the touch screen's tabs);  Bell: B / LT
+//   Items, Gear  1, 2 (taps the touch screen's tabs);  Bell: 3 / LT
 //   Touch screen Tab / right stick click: show the whole touch screen (single-screen layout)
 //   Menu Esc / Guide / Back+Start, F1 cycle layout, F2 enhanced look, F11 fullscreen,
 //   F5 / F8 quick save / load state
@@ -28,6 +28,7 @@
 #include "albw_update.h"
 #include "albw_selftest.h"
 #include "albw_context.h"
+#include "albw_hud_panes.h"
 #include "albw_input.h"
 #include "albw_keyboard.h"
 #include "albw_layout.h"
@@ -41,6 +42,17 @@
 
 #include <SDL.h>
 #include <SDL_syswm.h>
+// On Linux SDL_syswm.h brings in X11's headers, whose macros clash with
+// ordinary names here.
+#ifdef Status
+#undef Status
+#endif
+#ifdef None
+#undef None
+#endif
+#ifdef Bool
+#undef Bool
+#endif
 #include <SDL_vulkan.h>
 #include <imgui.h>
 #include <imgui_impl_sdl2.h>
@@ -48,6 +60,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cctype>
 #include <cstring>
 #include <algorithm>
@@ -237,7 +250,11 @@ int main(int argc, char** argv) {
     bool software = false, control = false, validation = false, originalHud = settings.OriginalHud;
     bool selftest = false, console = false;
     int soakMinutes = 3;
-    // Command-line options override the settings.
+    unsigned long afterPid = 0;  // --after: started by the updater, which is quitting
+    bool pauseMenuForced = false;  // --pause-menu: the port's pause menu whatever the setting
+    // Command-line options override the settings for this run only (see
+    // SetCommandLineOverrides: they're not written back).
+    const albw::Settings loaded = settings;
     albw::Settings& run = settings;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -262,7 +279,10 @@ int main(int argc, char** argv) {
         else if (a == "--original-text") options.TextPatch = false;
         else if (a == "--language") run.Language = next();
         else if (a == "--enhance") run.Enhance = true;
+        else if (a == "--pause-menu") pauseMenuForced = true;
+        else if (a == "--after") afterPid = std::strtoul(next().c_str(), nullptr, 10);
     }
+    albw::SetCommandLineOverrides(loaded, settings);
 #ifdef _WIN32
     // The program has no console window; --console opens one for its messages.
     if (console && AllocConsole()) {
@@ -271,6 +291,14 @@ int main(int argc, char** argv) {
     }
 #endif
     // albw.log next to the program (the console, and crash reports).
+#ifdef _WIN32
+    if (afterPid) {
+        if (HANDLE previous = OpenProcess(SYNCHRONIZE, FALSE, DWORD(afterPid))) {
+            WaitForSingleObject(previous, 15000);
+            CloseHandle(previous);
+        }
+    }
+#endif
     if (!control) albw::StartLogFile(baseDir / (selftest ? "selftest.log" : "albw.log"));
     std::fprintf(stderr, "ALBW PC Recomp %s\n", ALBW_VERSION);
     albw::InstallCrashHandler();
@@ -284,6 +312,14 @@ int main(int argc, char** argv) {
     albw_gpu::StartEmulatorLog(userDir);
 
     options.HudLayoutPatch = !originalHud;
+    // The field HUD drawn from the game's own art (hardware renderer only).
+    if (!software)
+        options.HudArt = [&window] {
+            // Lettering drawn for the window's size (it's built after the window opens).
+            int w = 0, h = 0;
+            if (window) SDL_Vulkan_GetDrawableSize(window, &w, &h);
+            return albw::HudArt(h > 0 ? float(h) / 1080.0f : 1.0f);
+        };
     // The game picks its language from the 3DS system language.  The USA
     // version has English, French and Spanish, the European one also German
     // and Italian; a language the player's copy lacks falls back to its usual one.
@@ -446,6 +482,12 @@ int main(int argc, char** argv) {
             sdlTexture = SDL_CreateTexture(sdlRenderer, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, 400, 480);
         }
 
+        // The HUD from the game's art, if all of it was there (else the
+        // touch screen's pieces, as with the software renderer).
+        const bool hudArtComplete = !game.Art().Empty() && albw::HudArtComplete(game.Art());
+        if (!game.Art().Empty() && !hudArtComplete)
+            std::fprintf(stderr, "[albw] UI art: some of it is missing; the HUD uses the touch screen's pieces\n");
+
         // ---- Layout ----
         int drawW = 0, drawH = 0;
         auto pushLayout = [&]() { game.Gpu().SetLayout(albw::ComputeLayout(layout, drawW, drawH)); };
@@ -492,6 +534,7 @@ int main(int argc, char** argv) {
             layout.Enhance = settings.Enhance;
             widescreen.SetAspect(settings.Widescreen ? 16.0f / 9.0f : 0.0f);
             layout.ShowMinimap = settings.ShowMinimap;
+            layout.OriginalGameHud = originalHud;
             layout.MinimapScale = settings.MinimapScale;
             layout.MinimapOpacity = settings.MinimapOpacity;
             const int mode[3] = {settings.FullscreenWidth, settings.FullscreenHeight, settings.FullscreenRefresh};
@@ -530,15 +573,30 @@ int main(int argc, char** argv) {
         // ---- Save states ----
         const fs::path statesDir = baseDir / "states";
         auto statePath = [&](int slot) { return statesDir / ("slot" + std::to_string(slot) + ".state"); };
+        // A state, and beside it what the pause menu's slot card shows
+        // (hearts, rupees, the place: "<state>.info", a line of numbers).
+        auto saveStateSlot = [&](int slot) {
+            std::error_code ec;
+            fs::create_directories(statesDir, ec);
+            const std::string error = game.SaveState(statePath(slot).string());
+            fs::path info = statePath(slot);
+            info += ".info";
+            if (error.empty()) {
+                const auto player = albw::ReadPlayer(game.Process().Memory());
+                if (FILE* f = albw::OpenFile(info.string(), "w")) {
+                    std::fprintf(f, "1 %d %d %d %d\n", player.Valid ? player.Hearts : -1,
+                                 player.Valid ? player.MaxHearts : -1, player.Valid ? player.RupeesHeld : -1,
+                                 player.Course);
+                    std::fclose(f);
+                }
+            }
+            return error;
+        };
 
         // ---- The menu ----
         albw::Menu::Hooks hooks;
         hooks.Apply = applySettings;
-        hooks.SaveState = [&](int slot) {
-            std::error_code ec;
-            fs::create_directories(statesDir, ec);
-            return game.SaveState(statePath(slot).string());
-        };
+        hooks.SaveState = saveStateSlot;
         hooks.LoadState = [&](int slot) { return game.LoadState(statePath(slot).string()); };
         hooks.StateExists = [&](int slot) { return fs::exists(statePath(slot)); };
         hooks.Quit = [&]() { running = false; };
@@ -579,8 +637,15 @@ int main(int argc, char** argv) {
             const bool haveThumb = layout.Kind == albw::LayoutKind::Single && game.Gpu().ReadBottomThumbnail(&thumb);
             // Getting an item puts the item panel over the map with "equip it
             // on the Touch Screen": bring the touch screen up, as for menus.
+            // What the game shows of the HUD, from its own touch-screen layouts
+            // (the thumbnail's colours are the fallback if they aren't found).
+            static albw::HudPaneReader paneReader;
+            const albw::HudPanes panes = layout.Kind == albw::LayoutKind::Single
+                                             ? paneReader.Read(game.Process().Memory(), ui.Scene, ui.LowerUi)
+                                             : albw::HudPanes{};
             auto context = ui.Context;
-            if (context == albw::UiContext::Field && haveThumb && albw::ItemPanelShown(thumb))
+            if (context == albw::UiContext::Field &&
+                (panes.Valid ? panes.ItemPanel : haveThumb && albw::ItemPanelShown(thumb)))
                 context = albw::UiContext::Menu;
             // A new context must hold for a moment before the layout follows:
             // scene changes and loads pass through other states for a frame or
@@ -611,8 +676,35 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "[ui] lower screen mode %u (%s)\n", ui.Mode, albw::UiContextName(ui.Context));
                 lastMode = ui.Mode;
             }
-            if (haveThumb && !layout.TouchOverlay()) {
-                auto target = albw::MeasureHud(thumb);
+            layout.Art = hudArtComplete ? &game.Art() : nullptr;
+            {
+                // A frame or two without the player's data (an area loading,
+                // the object rebuilt) keeps the last: the HUD doesn't flicker
+                // to the touch screen's pieces and back.
+                static int staleFrames = 0;
+                const auto player = albw::ReadPlayer(game.Process().Memory());
+                if (player.Valid && player.RupeesValid) {
+                    staleFrames = 0;
+                    layout.Player = player;
+                } else if (++staleFrames > 30 || !layout.Player.Valid) {
+                    layout.Player = player;
+                }
+            }
+            if ((haveThumb || panes.Valid) && !layout.TouchOverlay()) {
+                // Without a thumbnail this frame, the minimap keeps its last.
+                auto target = haveThumb ? albw::MeasureHud(thumb) : layout.Hud;
+                if (panes.Valid) {
+                    // Each piece as the game shows it, hidden while the game
+                    // dims the touch screen (paused and the like).  The
+                    // minimap still follows the thumbnail.
+                    const float shown = panes.Dimmed ? 0.0f : 1.0f;
+                    target.Rupees = shown * panes.Rupees;
+                    target.B = shown * panes.B;
+                    target.X = shown * panes.X;
+                    target.Y = shown * panes.Y;
+                    target.Bell = shown * panes.Bell;
+                }
+                layout.Hud.BellBlocked = panes.Valid && panes.BellBlocked;
                 if (ui.Mode != 13) target.Bell = 0;  // only mode 13 has Irene's bell
                 if (ui.MessageOpen) target.Rupees = target.Map = 0;  // make way for the message window
                 albw::FadeHud(layout.Hud, target, 0.125f);
@@ -626,16 +718,98 @@ int main(int argc, char** argv) {
         // The pause menu (Start in the field, single-screen layout).
         albw::PauseMenu pause;
         bool pauseHold = false, touchedLastFrame = false;
+        double audioLevelSum = 0;  // the control command audiolevel's measure
+        uint64_t audioLevelCount = 0;
+        // The game's sound for this frame, measured for audiolevel.
+        auto takeAudio = [&]() {
+            auto samples = game.TakeAudio();
+            for (const int16_t v : samples) audioLevelSum += double(v) * v;
+            audioLevelCount += samples.size();
+            return samples;
+        };
+        // While the pause menu holds the game: the game's music (a quarter
+        // quieter than in play, as Anthony asked) and the menu's sounds, a
+        // frame's worth (the game's 32728 Hz at 60 frames a second).
+        constexpr size_t kFrameSamples = 547;
+        constexpr float kHeldMusicLevel = 0.75f;
+        auto heldAudio = [&]() {
+            std::vector<int16_t> samples(kFrameSamples * 2, 0);
+            const float volume = settings.Mute ? 0.0f : settings.Volume / 100.0f;
+            game.Sound().Mix(samples.data(), kFrameSamples, volume, kHeldMusicLevel * volume);
+            for (const int16_t v : samples) audioLevelSum += double(v) * v;
+            audioLevelCount += samples.size();
+            return samples;
+        };
+        bool pauseWasOpen = false, clearAudioQueue = false;
+        uint32_t suppressedButtons = 0;  // game buttons held when a menu closed: kept from the game until let go
+        // The mouse this frame (for the pause menu).
+        bool mouseClicked = false, mouseMoved = false;
+        float mouseWheel = 0;
+        pause.SetText(&game.Text());
         {
             albw::PauseMenu::Hooks ph;
-            ph.SaveState = [&](int slot) {
-                std::error_code ec;
-                fs::create_directories(statesDir, ec);
-                return game.SaveState(statePath(slot).string());
-            };
+            ph.SaveState = saveStateSlot;
             ph.LoadState = [&](int slot) { return game.LoadState(statePath(slot).string()); };
-            ph.HasState = [&](int slot) { return fs::exists(statePath(slot)); };
+            ph.Slot = [&](int slot) {
+                albw::PauseMenu::SlotInfo info;
+                std::error_code ec;
+                const auto when = fs::last_write_time(statePath(slot), ec);
+                if (ec) return info;
+                info.Exists = true;
+                // The file clock to local time: "Today 21:05", "18 Dec 2026 21:05".
+                const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+                    fs::file_time_type::clock::to_sys(when));
+                const std::time_t t = std::chrono::system_clock::to_time_t(sys), now = std::time(nullptr);
+                std::tm saved{}, today{};
+                if (const std::tm* tm = std::localtime(&t)) saved = *tm;
+                if (const std::tm* tm = std::localtime(&now)) today = *tm;
+                char text[48] = "";
+                // Whole days between the two local dates (across a new year too).
+                std::tm a = saved, b = today;
+                a.tm_hour = b.tm_hour = 12, a.tm_min = b.tm_min = a.tm_sec = b.tm_sec = 0, a.tm_isdst = b.tm_isdst = -1;
+                const int days = int(std::lround(std::difftime(std::mktime(&b), std::mktime(&a)) / 86400));
+                if (days == 0) std::strftime(text, sizeof text, "Today %H:%M", &saved);
+                else if (days == 1) std::strftime(text, sizeof text, "Yesterday %H:%M", &saved);
+                else std::strftime(text, sizeof text, "%d %b %Y %H:%M", &saved);
+                info.When = text;
+                fs::path side = statePath(slot);
+                side += ".info";
+                if (FILE* f = albw::OpenFile(side.string(), "r")) {
+                    int version = 0, hearts = -1, maxHearts = -1, rupees = -1, course = -1;
+                    if (std::fscanf(f, "%d %d %d %d %d", &version, &hearts, &maxHearts, &rupees, &course) == 5 &&
+                        version == 1) {
+                        info.Hearts = hearts, info.MaxHearts = maxHearts, info.Rupees = rupees;
+                        info.Place = albw::CourseName(course);
+                    }
+                    std::fclose(f);
+                }
+                return info;
+            };
             ph.Notify = [&](const std::string& text) { menu.Notify(text); };
+            ph.OpenSettings = [&]() {
+                if (menuReady && !menu.IsOpen()) menu.Toggle();
+            };
+            ph.Glyph = [&](albw::Action a) {
+                // The player's own button: the controller's (its letter, or
+                // a shoulder's name) or the keyboard's key.
+                using Shape = albw::ButtonGlyph::Shape;
+                const albw::Binding& b = settings.Input[size_t(a)];
+                if (layout.PadButtonLetters && !b.Pad.empty()) {
+                    const std::string& n = b.Pad.front();
+                    if (n == "a" || n == "b" || n == "x" || n == "y")
+                        return albw::ButtonGlyph{Shape::Round, std::string(1, char(std::toupper(n[0])))};
+                    static const std::map<std::string, std::string> kShort = {
+                        {"leftshoulder", "LB"}, {"rightshoulder", "RB"}, {"lefttrigger", "LT"},
+                        {"righttrigger", "RT"}, {"start", "Start"},      {"back", "Back"},
+                        {"leftstick", "LS"},    {"rightstick", "RS"},    {"guide", "Home"}};
+                    const auto it = kShort.find(n);
+                    return albw::ButtonGlyph{Shape::Pill, it != kShort.end() ? it->second : albw::PadName(n)};
+                }
+                if (!b.Keys.empty()) return albw::ButtonGlyph{Shape::Key, albw::KeyName(b.Keys.front())};
+                if (!b.Pad.empty()) return albw::ButtonGlyph{Shape::Pill, albw::PadName(b.Pad.front())};
+                return albw::ButtonGlyph{Shape::Key, "-"};
+            };
+            ph.Sound = [&](albw::MenuSound sound) { game.Sound().Play(sound); };
             pause.SetHooks(std::move(ph));
         }
         albw::ActionSet previous;
@@ -655,12 +829,29 @@ int main(int argc, char** argv) {
             const albw::ActionSet pressed = held & ~previous;
             previous = held;
             auto edge = [&](Action a) { return pressed[int(a)]; };
-            if (edge(Action::Menu)) {
+            if (edge(Action::Menu) && pause.IsOpen()) {
+                // Esc is the pause menu's B (a question's No, else close).
+                pause.Back();
+                suppressedButtons |= GameButtons(held);
+            } else if (edge(Action::Menu)) {
                 if (menuReady) {
                     menu.Toggle();
                     if (!menu.IsOpen()) holdGameUntilReleased = true;
                 } else {
-                    running = false;  // no menu (software renderer): Esc quits as before
+                    // No menu (software renderer): Esc asks before quitting.
+                    const SDL_MessageBoxButtonData buttons[] = {
+                        {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Keep playing"},
+                        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Quit"}};
+                    const SDL_MessageBoxData box{SDL_MESSAGEBOX_WARNING, window, "Quit?",
+                                                 "Quit the game? Progress since your last save will be lost.",
+                                                 2, buttons, nullptr};
+                    // Out of fullscreen first: a box over an exclusive mode can
+                    // send the window to the taskbar.
+                    const Uint32 fullscreen = SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN_DESKTOP;
+                    if (fullscreen) SDL_SetWindowFullscreen(window, 0);
+                    int choice = 0;
+                    if (SDL_ShowMessageBox(&box, &choice) == 0 && choice == 1) running = false;
+                    else if (fullscreen) SDL_SetWindowFullscreen(window, fullscreen);
                 }
             }
             if (menuOpen || (menuReady && menu.IsOpen())) {
@@ -684,28 +875,80 @@ int main(int argc, char** argv) {
                 menu.Notify(settings.Enhance ? "Enhanced look on" : "Enhanced look off");
             }
             if (edge(Action::TouchScreen)) layout.UserToggle = !layout.UserToggle;
-            if (edge(Action::QuickSave)) {
-                std::error_code ec;
-                fs::create_directories(statesDir, ec);
-                const auto error = game.SaveState(statePath(1).string());
+            // The quick-save keys wait while the pause menu is open (its
+            // Saves page does the same, with its cards kept right).
+            if (edge(Action::QuickSave) && !pause.IsOpen()) {
+                const auto error = saveStateSlot(1);
                 menu.Notify(error.empty() ? "State saved (slot 1)" : error);
             }
-            if (edge(Action::QuickLoad)) {
+            if (edge(Action::QuickLoad) && !pause.IsOpen()) {
                 const auto error = fs::exists(statePath(1)) ? game.LoadState(statePath(1).string())
                                                             : std::string("No state in slot 1 yet (F5 saves)");
                 menu.Notify(error.empty() ? "State loaded (slot 1)" : error);
             }
 
-            // The pause menu takes Start in the field (and its own buttons while open).
-            pauseHold = pause.Update(pressed, held, ui, settings.Layout == albw::LayoutKind::Single, touchedLastFrame,
-                                     touchInput);
-            pause.Apply(layout);
+            // The buttons as the player holds them, before the pause menu
+            // takes its own: what "let go" is judged by.
+            const uint32_t playerButtons = GameButtons(held);
+            // The pause menu takes Start in the field (and its own buttons while
+            // open), when it's on (albw_pause.h).
+            {
+                float lx = 0, ly = 0;
+                if (pad) {
+                    lx = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX) / 32767.0f;
+                    ly = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY) / 32767.0f;
+                }
+                const bool fieldHud = (pauseMenuForced || settings.PortPauseMenu) && menuReady && settings.Layout == albw::LayoutKind::Single &&
+                                      layout.Context == albw::UiContext::Field && !layout.UserToggle &&
+                                      layout.Art != nullptr;
+                albw::PausePointer pointer;
+                if (!testClick) {
+                    int mx = 0, my = 0, ww = 0, wh = 0;
+                    SDL_GetMouseState(&mx, &my);
+                    SDL_GetWindowSize(window, &ww, &wh);
+                    pointer.Present = (SDL_GetWindowFlags(window) & SDL_WINDOW_MOUSE_FOCUS) != 0;
+                    pointer.X = mx * float(drawW) / std::max(1, ww);
+                    pointer.Y = my * float(drawH) / std::max(1, wh);
+                } else {
+                    pointer.Present = true;
+                    pointer.X = testClick->first, pointer.Y = testClick->second;
+                }
+                pointer.Clicked = mouseClicked || testClick.has_value();
+                pointer.Moved = mouseMoved || testClick.has_value();
+                pointer.Wheel = mouseWheel;
+                mouseClicked = mouseMoved = false;
+                mouseWheel = 0;
+                const double now =
+                    std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+                pauseHold = pause.Update(pressed, held, lx, ly, ui, fieldHud, layout.Player, game.Process().Memory(),
+                                         now, pointer);
+                // The button that closed it (B, Start, A on Load...) stays
+                // the menu's until it's let go.
+                if (pause.ClosedThisFrame()) suppressedButtons |= playerButtons;
+                layout.Pause = pause.IsOpen() ? &pause : nullptr;
+                // The music the game was playing goes on while it's held.
+                if (pause.IsOpen() != pauseWasOpen) {
+                    if (pause.IsOpen()) {
+                        clearAudioQueue = true;  // the game's sound still queued would delay the menu's
+                        game.Sound().StartMusic();
+                    }
+                    else game.Sound().StopMusic();
+                    pauseWasOpen = pause.IsOpen();
+                }
+            }
 
             // The game's buttons.
             uint32_t buttons = GameButtons(held);
             if (holdGameUntilReleased) {
                 if (buttons == 0) holdGameUntilReleased = false;
                 buttons = 0;
+            }
+            suppressedButtons &= playerButtons;  // let go: the game may have it again
+            buttons &= ~suppressedButtons;
+            if (pause.InjectStart()) {
+                albw::ActionSet start;
+                start.set(size_t(Action::Start));
+                buttons |= GameButtons(start);
             }
             auto& in = game.Input();
             in.Buttons = buttons;
@@ -736,6 +979,12 @@ int main(int argc, char** argv) {
                 const float fx = mx * float(drawW) / std::max(1, ww), fy = my * float(drawH) / std::max(1, wh);
                 if (auto t = albw::WindowToTouch(albw::ComputeLayout(layout, drawW, drawH), fx, fy)) mouse = *t;
             }
+            // The pause menu has the mouse (and the touch screen is held).
+            if (pause.IsOpen() || pauseHold) {
+                in.TouchPressed = false;
+                touchedLastFrame = false;
+                return;
+            }
             const bool whole = albw::WholeTouchScreenShown(albw::ComputeLayout(layout, drawW, drawH));
             const auto touch = touchInput.Update(held, rx, ry, mouse, ui.Mode, ui.Context != albw::UiContext::Unknown, layout, whole);
             touchedLastFrame = mouse.has_value() || (touch.has_value() && !touchInput.Tapping());
@@ -764,7 +1013,6 @@ int main(int argc, char** argv) {
             status.HaveController = pad != nullptr;
             if (pad) status.ControllerName = SDL_GameControllerName(pad) ? SDL_GameControllerName(pad) : "Controller";
             menu.Draw(status);
-            if (!menu.IsOpen()) pause.Draw(menu.PauseFont(), ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y);
             ImGui::Render();
         };
 
@@ -788,9 +1036,13 @@ int main(int argc, char** argv) {
                     handleInput(held, rx, ry, false);
                     buildUi();
                     pushLayout();
-                    if ((menuReady && menu.IsOpen() && settings.PauseInMenu) || pauseHold) game.Gpu().Redraw();
-                    else game.Frame();
-                    game.TakeAudio();
+                    if ((menuReady && menu.IsOpen() && settings.PauseInMenu) || pauseHold) {
+                        game.Gpu().Redraw();
+                        if (pauseHold) heldAudio();
+                    } else {
+                        game.Frame();
+                        takeAudio();
+                    }
                     followGame();
                 }
                 handleInput({}, 0, 0, false);
@@ -824,7 +1076,8 @@ int main(int argc, char** argv) {
                     if (what == "check") updater.Check();
                     else if (what == "install") updater.Install();
                     else if (what == "relaunch") std::printf("relaunched %d\n", int(updater.Relaunch()));
-                    static const char* names[] = {"idle", "checking", "up-to-date", "available", "downloading", "ready", "failed"};
+                    static const char* names[] = {"idle",        "checking", "up-to-date", "available",
+                                                  "releases-only", "downloading", "ready", "failed"};
                     std::printf("update %s latest=%s progress=%.2f error=%s\nok\n", names[int(updater.GetState())],
                                 updater.Latest().c_str(), updater.Progress(), updater.Error().c_str());
                     return true;
@@ -834,14 +1087,18 @@ int main(int argc, char** argv) {
                     args >> n;
                     for (int i = 0; i < n && game.Alive(); ++i) {
                         pumpWindow();
-                        // The pause menu runs on the input path (its taps, its waits);
-                        // otherwise the raw `hold` / `stick` inputs stay as set.
+                        // The pause menu runs on the input path; otherwise the
+                        // raw `hold` / `stick` inputs stay as set.
                         if (pause.IsOpen()) handleInput({}, 0, 0, false);
                         buildUi();
                         pushLayout();
-                        if (pauseHold) game.Gpu().Redraw();
-                        else game.Frame();
-                        game.TakeAudio();
+                        if (pauseHold) {
+                            game.Gpu().Redraw();
+                            heldAudio();
+                        } else {
+                            game.Frame();
+                            takeAudio();
+                        }
                         followGame();
                         pushLayout();
                     }
@@ -946,6 +1203,43 @@ int main(int argc, char** argv) {
                     std::printf("%s %u\nok\n", albw::UiContextName(probe.Context), probe.Mode);
                     return true;
                 }
+                if (cmd == "effect") {  // effect N PATH: menu sound N (albw::MenuSound) as rendered, to a WAV
+                    int n = -1;
+                    args >> n;
+                    std::string path;
+                    std::getline(args >> std::ws, path);
+                    if (n < 0 || n >= int(albw::MenuSound::Count)) {
+                        std::printf("err no such sound\n");
+                        return true;
+                    }
+                    const auto& pcm = game.Sound().Effect(albw::MenuSound(n));
+                    if (FILE* f = albw::OpenFile(path, "wb")) {
+                        const uint32_t bytes = uint32_t(pcm.size() * 2), rate = albw::Session::AudioSampleRate;
+                        auto u32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, f); };
+                        auto u16 = [&](uint16_t v) { std::fwrite(&v, 2, 1, f); };
+                        std::fwrite("RIFF", 1, 4, f), u32(36 + bytes), std::fwrite("WAVEfmt ", 1, 8, f);
+                        u32(16), u16(1), u16(2), u32(rate), u32(rate * 4), u16(4), u16(16);
+                        std::fwrite("data", 1, 4, f), u32(bytes), std::fwrite(pcm.data(), 2, pcm.size(), f);
+                        std::fclose(f);
+                        std::printf("ok %zu frames\n", pcm.size() / 2);
+                    } else {
+                        std::printf("err can't write\n");
+                    }
+                    return true;
+                }
+                if (cmd == "audiolevel") {  // audiolevel: loudness (rms) of the game's sound since the last ask
+                    const double rms = audioLevelCount ? std::sqrt(audioLevelSum / double(audioLevelCount)) : 0.0;
+                    std::printf("rms %.0f over %llu samples (music: %s)\nok\n", rms,
+                                static_cast<unsigned long long>(audioLevelCount), game.Sound().CurrentStream().c_str());
+                    audioLevelSum = 0, audioLevelCount = 0;
+                    return true;
+                }
+                if (cmd == "hud") {  // hud: the HUD pieces' visibility now (after fades)
+                    const auto& h = layout.Hud;
+                    std::printf("rupees %.2f x %.2f y %.2f b %.2f bell %.2f%s map %.2f dungeon %.0f\nok\n", h.Rupees, h.X,
+                                h.Y, h.B, h.Bell, h.BellBlocked ? " (blocked)" : "", h.Map, h.DungeonMap);
+                    return true;
+                }
                 if (cmd == "wshot") {
                     const std::string path = albw::ReadPath(args);
                     albw_gpu::Screen shot;
@@ -1014,12 +1308,21 @@ int main(int argc, char** argv) {
             albw::SaveSettings(settings, settingsPath);
         }
         while (running && game.Alive()) {
-            if (!updateNoticed && updater.GetState() == albw::Updater::State::Available) {
+            albw::NoteSettings(settings);
+            if (!updateNoticed && (updater.GetState() == albw::Updater::State::Available ||
+                                   updater.GetState() == albw::Updater::State::ReleasesOnly)) {
                 updateNoticed = true;
-                menu.Notify("Version " + updater.Latest() + " is out: Esc, then About, to update");
+                menu.Notify("Version " + updater.Latest() + " is out: Esc, then About" +
+                            (updater.CanInstall() ? ", to update" : ""));
             }
             SDL_Event ev;
             while (SDL_PollEvent(&ev)) {
+                // The HUD's button letters follow the device in use.
+                if (ev.type == SDL_CONTROLLERBUTTONDOWN ||
+                    (ev.type == SDL_CONTROLLERAXISMOTION && std::abs(ev.caxis.value) > 16000))
+                    layout.PadButtonLetters = true;
+                else if (ev.type == SDL_KEYDOWN)
+                    layout.PadButtonLetters = false;
                 if (menuReady && menu.ProcessEvent(ev)) continue;
                 if (menuReady) ImGui_ImplSDL2_ProcessEvent(&ev);
                 switch (ev.type) {
@@ -1050,8 +1353,10 @@ int main(int argc, char** argv) {
                     }
                     break;
                 case SDL_MOUSEBUTTONDOWN:
-                    if (ev.button.button == SDL_BUTTON_LEFT) mouseDown = true;
+                    if (ev.button.button == SDL_BUTTON_LEFT) mouseDown = mouseClicked = true;
                     break;
+                case SDL_MOUSEMOTION: mouseMoved = true; break;
+                case SDL_MOUSEWHEEL: mouseWheel += float(ev.wheel.y); break;
                 case SDL_MOUSEBUTTONUP:
                     if (ev.button.button == SDL_BUTTON_LEFT) mouseDown = false;
                     break;
@@ -1078,12 +1383,26 @@ int main(int argc, char** argv) {
             if (wasOpen && !menu.IsOpen()) holdGameUntilReleased = true;
             pushLayout();
 
-            const bool paused = (menuReady && menu.IsOpen() && settings.PauseInMenu) || pauseHold;
-            if (audio && paused != audioPaused) {
-                SDL_PauseAudioDevice(audio, paused ? 1 : 0);
-                audioPaused = paused;
+            const bool menuPaused = menuReady && menu.IsOpen() && settings.PauseInMenu;
+            const bool paused = menuPaused || pauseHold;
+            // The port's menu silences the game; the pause menu keeps its
+            // music and makes its sounds.
+            if (audio && menuPaused != audioPaused) {
+                SDL_PauseAudioDevice(audio, menuPaused ? 1 : 0);
+                audioPaused = menuPaused;
             }
             if (paused) {
+                if (audio && !menuPaused) {
+                    // A short queue: the menu's sounds answer the buttons
+                    // at once (no game frame has to keep up meanwhile).
+                    const Uint32 heldTarget = kBytesPerSecond / 1000 * 45;
+                    if (clearAudioQueue) SDL_ClearQueuedAudio(audio);
+                    clearAudioQueue = false;
+                    for (int k = 0; k < 16 && SDL_GetQueuedAudioSize(audio) < heldTarget; ++k) {
+                        const auto samples = heldAudio();
+                        if (SDL_QueueAudio(audio, samples.data(), Uint32(samples.size() * sizeof(int16_t))) != 0) break;
+                    }
+                }
                 // The game waits; the menu still draws over its last frame.
                 game.Gpu().Redraw();
                 std::this_thread::sleep_for(std::chrono::milliseconds(15));
@@ -1137,10 +1456,12 @@ int main(int argc, char** argv) {
             }
             followGame();
             {
-                auto samples = game.TakeAudio();
+                auto samples = takeAudio();
                 const int volume = settings.Mute ? 0 : settings.Volume;
                 if (volume < 100)
                     for (auto& s : samples) s = static_cast<int16_t>(s * volume / 100);
+                // The menu's sounds (and its music fading out) over the game's.
+                game.Sound().Mix(samples.data(), samples.size() / 2, volume / 100.0f, kHeldMusicLevel * volume / 100.0f);
                 if (audio && !samples.empty() && SDL_GetQueuedAudioSize(audio) < maxQueued)
                     SDL_QueueAudio(audio, samples.data(), static_cast<Uint32>(samples.size() * sizeof(int16_t)));
             }

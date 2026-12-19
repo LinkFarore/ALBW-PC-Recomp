@@ -21,19 +21,18 @@ Mode 12 isn't "before the tabs" as first noted: the tabs are there, the bell isn
 
 | Control | Where (x, y) | Button | Pointer / mouse |
 |---|---|---|---|
-| Items menu | tab, 253 226 | **Select** (the game's own), or the Items shortcut (R) | yes |
-| Gear menu | tab, 123 226 | Gear shortcut (G) | yes |
+| Items menu | tab, 253 226 | **Select** (the game's own), or the Items shortcut (1) | yes |
+| Gear menu | tab, 123 226 | Gear shortcut (2) | yes |
 | Close Items / Gear | "Close" bar, same row | B (the game's own), or the same shortcut again | yes |
 | Assign items to X / Y | Items grid | the game's own: cursor + X / Y | drag works too |
-| Irene's bell | 16 226 (mode 13) | Bell shortcut (B key, LT) | yes, and the bell piece beside the rupees in the field |
+| Irene's bell | 16 226 (mode 13) | Bell shortcut (3 key, LT) | yes, and the bell piece beside the rupees in the field |
 | Choose a weather vane | the map after the bell | the game's own: L/R arrows + A, B cancels | yes |
 | Zoom the map (+ / −) | 25 18 | Map-zoom shortcut (M) | yes |
 | Scroll the zoomed map | edge arrows, or drag | — | yes |
 | Maiamai map | 25 76 | — | yes |
 | Pins | 22 137: drag onto the map; touch a pin to recolour/remove | — | yes (hold RT to drag) |
 | Hyrule / Lorule map | 247 178 | — | yes |
-| Pause menu (Items / Collection / Map / Save) | port's own, over the picture | Start (in the field, single-screen layout); L / R pages; B or Start back | tabs and Save rows clickable; the map pages' touch screen too |
-| The game's pause (Continue / Quit) | top screen | the pause menu's Save page, or Start in the two-screen layouts | — |
+| Pause | the port's pause menu (Items, Gear, Map, Saves) | Start (setting off: the game's own Continue / Quit) | yes |
 | File select, title | both screens | the game's own: d-pad + A | yes |
 | Renaming a file | software keyboard | a Windows text box | — |
 
@@ -68,20 +67,8 @@ behind is ~4, an icon ~55).
 
 ## The pause menu (`albw_pause.*`)
 
-Start in the field (lower-screen mode 12 or 13, no message up, single-screen layout)
-opens it; the game never sees that Start. Pages, with the game screen each one drives:
-
-| Page | The game's screen | How the port gets there |
-|---|---|---|
-| Items | Items menu (mode 5, or 4 before the bell) | taps the Items tab |
-| Collection | Gear menu (mode 1, or 0) | taps the Gear tab |
-| Map | the field's touch screen (12 / 13): the world map, or a dungeon's floors | taps the open menu's Close bar |
-| Save | the field (nothing drawn from it) | as Map |
-
-Between pages it closes the open menu first (the tab spot is on its Close bar), waits
-20 frames for each tap, and shows a page's crops only once the lower-screen mode matches.
-On Map and Save the game is held (frames aren't run) unless the map is being touched,
-which runs it for 20 frames more so zoom, pins and floors answer. While the menu is up,
-Start, Select, L, R, B and the touch shortcuts don't reach the game; on Map and Save no
-game button does. The Save page's "pause screen" row closes the menu and then holds the
-game's Start for 8 frames.
+On by default since 0.9.6 (Esc > Game > "Start opens the port's pause menu"; `--pause-menu` forces it
+on for a run). The port's own UI, drawn from the game's data and art, not from taps on the touch screen
+or crops of it. Start opens it in the field; L/R change page; B, Start or Esc close it. Pages: Items (X/Y
+put an item on that button), Gear, Map (zoom ZL/ZR/X/wheel, pan stick/pad, Y switch world, A find Link),
+Saves (A save, X load, both ask first; Settings; Quit to title). The mouse picks tabs, items and slots.

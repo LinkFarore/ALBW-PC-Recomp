@@ -15,6 +15,8 @@
 // (licenses/LICENSE-RocknRollOne.txt, LICENSE-ReggaeOne.txt).
 #pragma once
 
+#include "albw_bflim.h"
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -46,5 +48,30 @@ FontReplacement BuildFontReplacement(RomFsPatcher& romfs, const std::string& reg
 // One font from its BFFNT bytes (ttf null: every letter the game's own, enlarged).
 FontReplacement BuildFontReplacementFromBffnt(const std::vector<uint8_t>& bffnt, const unsigned char* ttf,
                                               std::string* report);
+
+// The port's own lettering (pause menu, HUD labels): letters of RocknRoll
+// One (TextFont::RocknRollOne) or Reggae One drawn white inside a dark
+// outline, `pixelHeight` from the top of the tallest letter to the bottom
+// of the lowest, for the UI atlas.  Positions in those pixels from the pen
+// position on the baseline.
+struct UiGlyph {
+    char32_t Code = 0;
+    Image Picture;           // empty for a space
+    float Left = 0, Top = 0;  // the picture's top-left from the pen (y down)
+    float Advance = 0;
+};
+struct UiGlyphSet {
+    float Ascent = 0, LineHeight = 0;  // pixels
+    std::vector<UiGlyph> Glyphs;
+};
+UiGlyphSet RasterizeUiGlyphs(TextFont font, float pixelHeight, float outline, const std::u32string& codes);
+
+// The same from the game's own text font (the largest BFFNT in
+// <regionFolder>/RegionBoot.szs): for the letters the built-in typefaces
+// haven't got (kana, kanji, hangul).  `pixelHeight` is the font's cell
+// height drawn at that size.
+std::vector<uint8_t> GameTextFont(RomFsPatcher& romfs, const std::string& regionFolder);
+UiGlyphSet RasterizeGameGlyphs(const std::vector<uint8_t>& bffnt, float pixelHeight, float outline,
+                               const std::u32string& codes);
 
 }  // namespace albw

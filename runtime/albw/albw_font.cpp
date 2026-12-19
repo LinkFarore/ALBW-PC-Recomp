@@ -4,6 +4,7 @@
 #include "albw_romfs_patch.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -310,6 +311,153 @@ FontReplacement BuildFontReplacement(RomFsPatcher& romfs, const std::string& reg
         *report += "; other font: " + part;
     }
     return all;
+}
+
+std::vector<uint8_t> GameTextFont(RomFsPatcher& romfs, const std::string& regionFolder) {
+    const auto where = romfs.Find(regionFolder + "/RegionBoot.szs");
+    if (!where) return {};
+    std::vector<uint8_t> best;
+    size_t bestSize = 0;
+    for (auto& entry : SarcEntries(Yaz0Decode(romfs.Read(where->first, where->second)))) {
+        Tglp t;
+        if (entry.size() >= 4 && std::memcmp(entry.data(), "FFNT", 4) == 0 && ParseTglp(entry, &t) &&
+            size_t(t.SheetSize) * t.Sheets > bestSize) {
+            bestSize = size_t(t.SheetSize) * t.Sheets;
+            best = std::move(entry);
+        }
+    }
+    return best;
+}
+
+UiGlyphSet RasterizeGameGlyphs(const std::vector<uint8_t>& f, float pixelHeight, float outline,
+                               const std::u32string& codes) {
+    UiGlyphSet set;
+    Tglp t;
+    if (!ParseTglp(f, &t)) return set;
+    const auto cmap = ParseCmap(f);
+    // Widths: CWDH sections of (left, glyph width, advance) per glyph.
+    std::map<int, std::array<int, 3>> widths;
+    for (size_t i = FindSection(f, "CWDH"), guard = 0; i != std::string::npos && i + 16 <= f.size() && guard < 64;
+         ++guard) {
+        const int first = U16(&f[i + 8]), last = U16(&f[i + 10]);
+        const uint32_t next = U32(&f[i + 12]);
+        for (int g = first; g <= last && i + 16 + 3 * size_t(g - first) + 3 <= f.size(); ++g) {
+            const uint8_t* e = &f[i + 16 + 3 * size_t(g - first)];
+            widths[g] = {int(int8_t(e[0])), int(e[1]), int(e[2])};
+        }
+        if (next < 8 || next - 8 <= i) break;
+        i = next - 8;
+    }
+    const float k = pixelHeight / float(t.CellH);
+    set.Ascent = t.Baseline * k + outline;
+    set.LineHeight = t.CellH * k * 1.1f;
+    std::map<int, std::vector<uint8_t>> sheets;
+    const int perSheet = t.Cols * t.Rows;
+    const int pad = int(std::ceil(outline)) + 1;
+    for (const char32_t code : codes) {
+        const auto c = cmap.find(uint32_t(code));
+        if (c == cmap.end()) continue;
+        const int g = c->second;
+        const auto w = widths.find(g);
+        if (w == widths.end() || g / perSheet >= t.Sheets) continue;
+        auto& sheet = sheets[g / perSheet];
+        if (sheet.empty()) sheet = DecodeA4(&f[t.Offset + size_t(g / perSheet) * t.SheetSize], t.W, t.H);
+        const int cell = g % perSheet, cx = (cell % t.Cols) * (t.CellW + 1), cy = (cell / t.Cols) * (t.CellH + 1);
+        auto at = [&](float x, float y) {  // the cell, bilinear, 0..15
+            x = std::clamp(x, 0.0f, float(t.CellW - 1)), y = std::clamp(y, 0.0f, float(t.CellH - 1));
+            const int x0 = int(x), y0 = int(y), x1 = std::min(x0 + 1, t.CellW - 1), y1 = std::min(y0 + 1, t.CellH - 1);
+            const float fx = x - x0, fy = y - y0;
+            auto v = [&](int px, int py) { return float(sheet[size_t(cy + py) * t.W + cx + px]); };
+            return (v(x0, y0) * (1 - fx) + v(x1, y0) * fx) * (1 - fy) + (v(x0, y1) * (1 - fx) + v(x1, y1) * fx) * fy;
+        };
+        UiGlyph out;
+        out.Code = code;
+        out.Advance = float(w->second[2]) * k;
+        const int glyphW = std::min(w->second[1], t.CellW);
+        if (glyphW > 0) {
+            const int W = int(std::ceil(glyphW * k)) + 2 * pad, H = int(std::ceil(t.CellH * k)) + 2 * pad;
+            out.Picture.Width = W, out.Picture.Height = H;
+            out.Picture.Rgba.assign(size_t(W) * H, 0);
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x) {
+                    const float v = at((x - pad + 0.5f) / k - 0.5f, (y - pad + 0.5f) / k - 0.5f);
+                    // The game's letters: ~8 the outline, 15 the letter.
+                    const float fill = Smooth(0.35f, 0.65f, (v - 8) / 7), edge = std::min(1.0f, v / 8);
+                    const float a = outline > 0 ? std::max(edge, fill) : fill;
+                    const float share = a > 0 ? fill / a : 0;
+                    const uint32_t c8 = uint32_t(std::lround(0x20 + (255 - 0x20) * share));
+                    const uint32_t A = uint32_t(std::lround(255 * std::clamp(a, 0.0f, 1.0f)));
+                    out.Picture.Rgba[size_t(y) * W + x] = c8 | c8 << 8 | c8 << 16 | A << 24;
+                }
+            out.Left = w->second[0] * k - pad;
+            out.Top = -t.Baseline * k - pad;
+        }
+        set.Glyphs.push_back(std::move(out));
+    }
+    return set;
+}
+
+UiGlyphSet RasterizeUiGlyphs(TextFont choice, float pixelHeight, float outline, const std::u32string& codes) {
+    UiGlyphSet set;
+    const unsigned char* ttf = choice == TextFont::ReggaeOne ? kReggaeTtf : kRocknRollTtf;
+    stbtt_fontinfo font{};
+    if (!stbtt_InitFont(&font, ttf, stbtt_GetFontOffsetForIndex(ttf, 0))) return set;
+    int ascent = 0, descent = 0, gap = 0;
+    stbtt_GetFontVMetrics(&font, &ascent, &descent, &gap);
+    const float scale = stbtt_ScaleForPixelHeight(&font, pixelHeight);
+    set.Ascent = ascent * scale + outline;
+    set.LineHeight = (ascent - descent + gap) * scale;
+    const int pad = int(std::ceil(outline)) + 1;
+    for (const char32_t code : codes) {
+        const int glyph = stbtt_FindGlyphIndex(&font, int(code));
+        if (glyph == 0 && code != U' ') continue;
+        UiGlyph g;
+        g.Code = code;
+        int advance = 0, bearing = 0;
+        stbtt_GetGlyphHMetrics(&font, glyph, &advance, &bearing);
+        g.Advance = advance * scale;
+        int x0, y0, x1, y1;
+        stbtt_GetGlyphBitmapBox(&font, glyph, scale, scale, &x0, &y0, &x1, &y1);
+        const int bw = x1 - x0, bh = y1 - y0;
+        if (bw > 0 && bh > 0) {
+            std::vector<unsigned char> bmp(size_t(bw) * bh);
+            stbtt_MakeGlyphBitmap(&font, bmp.data(), bw, bh, bw, scale, scale, glyph);
+            const int W = bw + 2 * pad, H = bh + 2 * pad;
+            std::vector<float> fill(size_t(W) * H, 0.0f), edge(size_t(W) * H, 0.0f);
+            for (int y = 0; y < bh; ++y)
+                for (int x = 0; x < bw; ++x) fill[size_t(y + pad) * W + x + pad] = bmp[size_t(y) * bw + x] / 255.0f;
+            // The outline: coverage spread by `outline` pixels.
+            const int r = int(std::ceil(outline + 1));
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x) {
+                    const float v = fill[size_t(y) * W + x];
+                    if (v <= 0.0f) continue;
+                    for (int dy = -r; dy <= r; ++dy)
+                        for (int dx = -r; dx <= r; ++dx) {
+                            const int X = x + dx, Y = y + dy;
+                            if (X < 0 || X >= W || Y < 0 || Y >= H) continue;
+                            const float a = std::clamp(outline + 0.5f - std::hypot(float(dx), float(dy)), 0.0f, 1.0f) * v;
+                            float& e = edge[size_t(Y) * W + X];
+                            e = std::max(e, a);
+                        }
+                }
+            g.Picture.Width = W, g.Picture.Height = H;
+            g.Picture.Rgba.resize(size_t(W) * H);
+            for (size_t i = 0; i < g.Picture.Rgba.size(); ++i) {
+                // White over a dark outline (premultiplied mix, then straight).
+                const float f = fill[i], e = std::max(edge[i], f);
+                const float a = e;
+                const float c = a > 0 ? f / a : 0;  // the share of white
+                const uint32_t v = uint32_t(std::lround(0x20 + (255 - 0x20) * c));  // outline 0x20 .. white
+                const uint32_t A = uint32_t(std::lround(255 * a));
+                g.Picture.Rgba[i] = v | v << 8 | v << 16 | A << 24;
+            }
+            g.Left = float(x0 - pad);
+            g.Top = float(y0 - pad);
+        }
+        set.Glyphs.push_back(std::move(g));
+    }
+    return set;
 }
 
 }  // namespace albw

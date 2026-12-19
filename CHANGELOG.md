@@ -1,6 +1,90 @@
 # Changelog
 
-## 0.9.5 (in progress)
+## 0.9.6 (2026-12-19)
+
+- **The pause menu, rebuilt (on by default).** Start in the field opens it. 0.9.5's menu
+  copied parts of the Touch Screen and tapped the screen for you; this one is drawn by the
+  port from the game's own art, text and maps, reading what you have straight from the
+  game. (Esc > Game > "Start opens the port's pause menu" turns it off: Start then opens
+  the game's own pause, Continue / Quit.)
+  - **Items:** the game's sockets and icons in a grid, the game's name and description
+    for each in a parchment card, what's on X and Y beside the grid. X or Y (A for Y)
+    puts an item on that button at once; an item already on the other button swaps.
+  - **Gear:** equipment, pendants, accessories and treasures in sections, each with the
+    game's own description, and the counts (Pieces of Heart, Maiamai, materials, rupees).
+  - **Map:** the game's maps of Hyrule and Lorule, sharp and large, with Link's head
+    where he is. Zoom in steps, pan with the stick or pad, switch worlds. (Dungeon floor
+    maps aren't drawn yet: inside a dungeon the page shows the world outside.)
+  - **Saves:** three quick-save slots with when, where, hearts and rupees; it asks
+    before saving over a slot or loading. Settings, and Quit to title (the game's own
+    Continue / Quit).
+  - Button prompts show your own buttons: your controller's letters, or your keys.
+    The game's descriptions show them too.
+  - The mouse works: click a tab, an item, a slot or a prompt; the wheel zooms the map.
+  - The button that closes the menu doesn't reach the game (B no longer swings the
+    sword as you close it), and Esc closes the menu rather than opening Settings over it.
+- **Linux:** a native Linux version (x86-64, Vulkan), from the same source, for every
+  version of the game. It needs a 2023-or-later distribution (glibc 2.38). Renaming a
+  file uses the desktop's own entry box (zenity or kdialog). Updating from inside the
+  game stays Windows-only for now: get new versions from the Releases page.
+- **The overworld minimap is drawn from the game's own map pictures**, around Link, his
+  head where he is, in the game's gold-cornered frame: sharp at any size. Dungeons,
+  houses and caves still show the Touch Screen's map.
+- **The HUD is drawn from the game's own art:** the X, Y and B buttons, the rupee counter
+  and Irene's bell are no longer pieces cut from the Touch Screen. They're the game's own
+  pictures, placed the way the game's own layouts place them, and sharp at any size. Each
+  item shows as what you have: rented, owned or upgraded, and bottles with what's in them.
+  The B button shows the sword's tier. The rupee counter is the game's top-screen one, built
+  the way the game builds it: its plate in the game's own wood colour, the digits on their
+  wheels showing through the plate's windows, and the gem with its shadow.
+  Clicking a button still works as before. The software renderer keeps the old HUD.
+- **Pause menu sounds and music:** the menu now makes the game's own sounds (opening and
+  closing, the cursor, the tabs, equipping, a "can't" for things that can't go on a button,
+  saving and loading, the map's zoom and world switch), read from your dump's sound archive
+  and played as the game plays them. The music that was playing carries on underneath, a
+  quarter quieter, and fades back into the game's when the menu closes.
+- **Fixed: the maps were upside down** (the pause menu's map and the minimap). The game's
+  map pictures are stored top row first, unlike its other art.
+- **Fixed: the button that closed the pause menu could reach the game** when held for more
+  than a moment: Start then opened the game's own pause screen (and its silence), B swung
+  the sword.
+- **Self-test on a fresh install:** with no saves yet, "Run self-test.bat" started a new file and
+  waited at the name box until it reported the game as stuck. It now says there's no file to
+  go into yet (play until the game saves, then run it again for the in-game checks), and a name
+  box during the test gets a name at once.
+- **The HUD shows what the game shows, read from the game itself:** each piece (rupees,
+  X, Y, B, Irene's bell) appears, fades and hides with its Touch Screen original, read
+  from the game's own layouts in memory rather than guessed from the Touch Screen's
+  colours. Before the bell, X and Y show only once an item is on them, as on the 3DS;
+  the bell shows the game's "can't warp from here" mark where it can't be used; the HUD
+  steps aside while the game dims the Touch Screen (its pause screen). The item panel that
+  comes up after getting an item is found the same way.
+- **Button letters follow your controller:** after you press a button on a controller, the
+  HUD shows that controller's letters (on an Xbox pad the top button is Y). On the keyboard
+  it shows the game's own letters, the ones its messages use.
+- **Updates are checked before they're installed:** the download must match the SHA-256
+  checksum GitHub lists for it, or nothing is changed. For a release without one, the
+  updater says so and sends you to the Releases page. The size shown is the real one (it
+  said 36 MB). Quitting during a check or a download no longer waits for the network.
+- **Command-line options aren't saved any more:** starting with `--windowed`,
+  `--layout`, `--scale` and the like used to write them into your settings for every
+  later start. What you change in the menu during that run is still saved.
+- **Original top-screen HUD** no longer puts the rupees over the hearts or the minimap
+  over the A prompt: the rupees and bell go top-left, the minimap moves up.
+- **Keys 1, 2 and 3** open Items, Gear and Irene's bell. They were R, G and B: R and G sit
+  beside the movement keys, and B read like the game's B button. ZL and ZR (which the
+  game doesn't use) have no keys by default. Settings from earlier versions switch over
+  too, unless you changed any of those keys yourself; a number key you gave to something
+  else stays with it.
+- The right stick brings up the Touch Screen pointer only after a clear push, so a resting
+  thumb or a worn stick that drifts a little no longer does. Once it's moving, it slows
+  right down near the centre for placing pins.
+- **Esc in the software renderer** (no menu there) asks before quitting.
+- The previous run's log is kept as `albw.previous.log`, so a crash report survives
+  starting the game again. A second copy of the game running at once writes its own
+  log instead of mixing into the first one's.
+
+## 0.9.5 (2026-12-18)
 
 - **Pause menu:** Start in the field opens a menu in the style of the older Zeldas, with
   pages for **Items**, **Collection** (the Gear screen: pendants, paintings, Maiamai, Heart
@@ -14,7 +98,6 @@
   the weather-vane map.
 - **Dungeon minimap:** in dungeons the corner map shows the dungeon's whole map, with the
   floor list beside it (the field's crop cut off the floors and the name).
-
 - **Widescreen after loading a save state:** a state saved with widescreen on and loaded
   after a restart came back 5:3 (black bars) until Link left the area; with widescreen
   off, the same state came back squeezed sideways. Both now come back right at once.

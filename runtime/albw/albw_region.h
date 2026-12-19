@@ -36,6 +36,9 @@ struct RegionInfo {
     uint32_t SceneGlobal;
     uint32_t LowerUiVtable;
     uint32_t PerspectiveCameraVtable;
+    uint32_t PlayerSingleton;  // PlayerObjectSingleton::sInstance (albw_game_state.cpp)
+    uint32_t PlayerDataVtable; // the vtable of the player data it points to
+    uint32_t SceneInfo;        // a global pointing at where the player is (course, stage: albw_game_state.cpp)
     uint32_t RodataStart;     // end of the program code (crash reports)
     std::span<const ExternalRegion> Thumb;  // code left to the interpreter
 };

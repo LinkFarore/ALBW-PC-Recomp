@@ -81,7 +81,7 @@ void main() {
 constexpr std::string_view kComposeFrag = R"(#version 450 core
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 out_color;
-layout(set = 0, binding = 0) uniform sampler2D screens[3];
+layout(set = 0, binding = 0) uniform sampler2D screens[4];  // top, top right, bottom, UI atlas
 layout(push_constant, std140) uniform Compose {
     vec4 viewport; vec4 quad; vec4 color; vec4 params; ivec4 iparams;
 } pc;
@@ -107,6 +107,11 @@ void main() {
     vec4 c;
     if (pc.iparams.x < 0) {
         c = pc.color;
+    } else if (pc.iparams.x == 3) {
+        // The atlas is premultiplied (clean edges when filtered); the blend
+        // takes straight alpha.
+        vec4 t = texture(screens[3], v_uv);
+        c = vec4(t.a > 0.0 ? t.rgb / t.a : vec3(0.0), t.a) * pc.color;
     } else {
         vec3 rgb;
         if (pc.iparams.x == 0) rgb = texture(screens[0], v_uv).rgb;
@@ -128,7 +133,7 @@ void main() {
 
 
 constexpr std::array<vk::DescriptorSetLayoutBinding, 1> kPresentBindings = {{
-    {0, vk::DescriptorType::eCombinedImageSampler, 3, vk::ShaderStageFlagBits::eFragment},
+    {0, vk::DescriptorType::eCombinedImageSampler, 4, vk::ShaderStageFlagBits::eFragment},
 }};
 
 Core::System& FakeSystem() { return AlbwFakeSystem(); }
@@ -254,6 +259,7 @@ public:
                 device.destroyImageView(t.frame.image_view);
             }
         }
+        DestroyUiAtlas();
         for (auto& info : mScreens) {
             if (info.texture.image_view) device.destroyImageView(info.texture.image_view);
             if (info.texture.image) vmaDestroyImage(mInstance.GetAllocator(), info.texture.image, info.texture.allocation);
@@ -317,6 +323,97 @@ public:
     }
 
     void Redraw() override { Present(); }
+
+    bool SetUiAtlas(uint32_t width, uint32_t height, const std::vector<uint32_t>& rgba) override {
+        if (width == 0 || height == 0 || rgba.size() != size_t(width) * height) return false;
+        const vk::Device device = mInstance.GetDevice();
+        mScheduler.Finish();  // the old atlas may still be drawn by a frame in flight
+        DestroyUiAtlas();
+        const vk::ImageCreateInfo imageInfo = {
+            .imageType = vk::ImageType::e2D,
+            .format = vk::Format::eR8G8B8A8Unorm,
+            .extent = {width, height, 1},
+            .mipLevels = 1,
+            .arrayLayers = 1,
+            .samples = vk::SampleCountFlagBits::e1,
+            .usage = vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
+        };
+        const VmaAllocationCreateInfo imageAlloc = {.flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT,
+                                                    .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+        VkImage image{};
+        VkImageCreateInfo rawImage = static_cast<VkImageCreateInfo>(imageInfo);
+        if (vmaCreateImage(mInstance.GetAllocator(), &rawImage, &imageAlloc, &image, &mUiAtlas.allocation, nullptr) !=
+            VK_SUCCESS) {
+            std::fprintf(stderr, "[gpu] no memory for the UI atlas (%ux%u)\n", width, height);
+            return false;
+        }
+        mUiAtlas.image = vk::Image{image};
+        mUiAtlas.view = device.createImageView({
+            .image = mUiAtlas.image,
+            .viewType = vk::ImageViewType::e2D,
+            .format = vk::Format::eR8G8B8A8Unorm,
+            .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
+        });
+        // Through a staging buffer, premultiplied.
+        const vk::BufferCreateInfo bufferInfo = {.size = vk::DeviceSize(rgba.size()) * 4,
+                                                 .usage = vk::BufferUsageFlagBits::eTransferSrc};
+        const VmaAllocationCreateInfo bufferAlloc = {
+            .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
+            .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
+        };
+        VkBuffer rawBuffer{};
+        VmaAllocation bufferAllocation{};
+        VmaAllocationInfo bufferMapped{};
+        VkBufferCreateInfo rawBufferInfo = static_cast<VkBufferCreateInfo>(bufferInfo);
+        if (vmaCreateBuffer(mInstance.GetAllocator(), &rawBufferInfo, &bufferAlloc, &rawBuffer, &bufferAllocation,
+                            &bufferMapped) != VK_SUCCESS) {
+            DestroyUiAtlas();
+            return false;
+        }
+        auto* out = static_cast<uint32_t*>(bufferMapped.pMappedData);
+        for (size_t i = 0; i < rgba.size(); ++i) {
+            const uint32_t c = rgba[i], a = c >> 24;
+            auto mul = [a](uint32_t v) { return (v * a + 127) / 255; };
+            out[i] = mul(c & 0xFF) | mul((c >> 8) & 0xFF) << 8 | mul((c >> 16) & 0xFF) << 16 | a << 24;
+        }
+        vmaFlushAllocation(mInstance.GetAllocator(), bufferAllocation, 0, VK_WHOLE_SIZE);
+        mRenderManager.EndRendering();
+        mScheduler.Record([image = mUiAtlas.image, buffer = vk::Buffer{rawBuffer}, width, height](vk::CommandBuffer cmdbuf) {
+            const vk::ImageSubresourceRange range = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+            const vk::ImageMemoryBarrier toCopy = {
+                .srcAccessMask = {},
+                .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+                .oldLayout = vk::ImageLayout::eUndefined,
+                .newLayout = vk::ImageLayout::eTransferDstOptimal,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = image,
+                .subresourceRange = range,
+            };
+            cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eTransfer, {}, {},
+                                   {}, toCopy);
+            const vk::BufferImageCopy copy = {
+                .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+                .imageExtent = {width, height, 1},
+            };
+            cmdbuf.copyBufferToImage(buffer, image, vk::ImageLayout::eTransferDstOptimal, copy);
+            const vk::ImageMemoryBarrier toRead = {
+                .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+                .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+                .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+                .newLayout = vk::ImageLayout::eGeneral,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = image,
+                .subresourceRange = range,
+            };
+            cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eFragmentShader, {},
+                                   {}, {}, toRead);
+        });
+        mScheduler.Finish();
+        vmaDestroyBuffer(mInstance.GetAllocator(), rawBuffer, bufferAllocation);
+        return true;
+    }
 
     void Resize(uint32_t width, uint32_t height) override {
         mWindow.Resize(width, height);
@@ -388,6 +485,12 @@ protected:
     }
 
 private:
+    void DestroyUiAtlas() {
+        if (mUiAtlas.view) mInstance.GetDevice().destroyImageView(mUiAtlas.view);
+        if (mUiAtlas.image) vmaDestroyImage(mInstance.GetAllocator(), mUiAtlas.image, mUiAtlas.allocation);
+        mUiAtlas = {};
+    }
+
     // ---- Screen textures (RendererVulkan::PrepareRendertarget) ----
     void PrepareScreens() {
         const auto& framebuffers = Pica().regs.framebuffer_config;
@@ -617,6 +720,9 @@ private:
         const auto sampler = mSamplers[linear ? 0 : 1];
         const auto set = mPresentHeap.Commit();
         for (u32 i = 0; i < mScreens.size(); i++) mUpdateQueue.AddImageSampler(set, 0, i, mScreens[i].image_view, sampler);
+        // The UI atlas, always filtered (its art is scaled); until there is
+        // one, any valid image fills the slot.
+        mUpdateQueue.AddImageSampler(set, 0, 3, mUiAtlas.view ? mUiAtlas.view : mScreens[0].image_view, mSamplers[0]);
         mRenderManager.EndRendering();
         const vk::ClearColorValue clear{.float32 = std::array{0.0f, 0.0f, 0.0f, 1.0f}};
         mScheduler.Record([this, frame, set, clear, w = layout.Width, h = layout.Height,
@@ -640,7 +746,11 @@ private:
         if (layout.Top.W > 0) DrawQuad(0, layout.Top, 0, layout.Enhance);
         if (layout.Bottom.W > 0) DrawQuad(2, layout.Bottom, 0);
         for (const auto& quad : layout.Extra)
-            if (quad.Rect.W > 0) DrawQuad(quad.Screen < 0 ? -1 : quad.Screen == 0 ? 0 : 2, quad.Rect, quad.Color);
+            if (quad.Rect.W > 0) {
+                if (quad.Screen == kUiAtlas && !mUiAtlas.view) continue;
+                DrawQuad(quad.Screen < 0 ? -1 : quad.Screen == 0 ? 0 : quad.Screen == kUiAtlas ? 3 : 2, quad.Rect,
+                         quad.Color);
+            }
         // The menu, over everything (same render pass and framebuffer size).
         mOverlayDrawn = false;
         if (overlay && mOverlay) {
@@ -658,9 +768,20 @@ private:
     }
 
     // One quad: screen texture `id` (0 top, 2 bottom) in landscape
-    // orientation, or a solid colour (id -1).
+    // orientation, a solid colour (id -1), or a piece of the UI atlas (id 3).
     void DrawQuad(int id, const ScreenRect& r, uint32_t color, float enhance = 0) {
         float u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+        if (id == 3) {
+            // The atlas is landscape already: x along u, y along v.
+            const std::array<ScreenRectVertex, 4> quad = {{
+                {r.X, r.Y, r.SrcX0, r.SrcY0},
+                {r.X + r.W, r.Y, r.SrcX1, r.SrcY0},
+                {r.X, r.Y + r.H, r.SrcX0, r.SrcY1},
+                {r.X + r.W, r.Y + r.H, r.SrcX1, r.SrcY1},
+            }};
+            DrawVertices(id, r, color, enhance, quad);
+            return;
+        }
         if (id >= 0) {
             const auto& t = mScreens[id].texcoords;
             // Landscape x runs along the texture's v (left..right), landscape y
@@ -674,6 +795,11 @@ private:
             {r.X, r.Y + r.H, u1, v0},
             {r.X + r.W, r.Y + r.H, u1, v1},
         }};
+        DrawVertices(id, r, color, enhance, vertices);
+    }
+
+    void DrawVertices(int id, const ScreenRect& r, uint32_t color, float enhance,
+                      const std::array<ScreenRectVertex, 4>& vertices) {
         const u64 size = sizeof(vertices);
         auto [data, offset, invalidate] = mVertexBuffer.Map(size, 16);
         std::memcpy(data, vertices.data(), size);
@@ -855,6 +981,11 @@ private:
     vk::ShaderModule mVertexShader, mFragmentShader;
     std::array<vk::Sampler, 2> mSamplers{};
     std::array<ScreenInfo, 3> mScreens{};
+    struct {
+        vk::Image image{};
+        vk::ImageView view{};
+        VmaAllocation allocation{};
+    } mUiAtlas;
     std::array<float, 4> mViewport{};
     ScreenLayout mLayout{};
     std::array<Thumb, 3> mThumbs{};

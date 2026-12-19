@@ -6,6 +6,9 @@
 #include "albw_font.h"
 
 #include "albw_romfs_patch.h"
+#include "albw_sound.h"
+#include "albw_messages.h"
+#include "albw_ui_atlas.h"
 
 #include "albw_gpu.h"
 #include "oot3d_native_a32_dsp_hle.h"
@@ -40,6 +43,9 @@ struct SessionOptions {
     TextFont Font = TextFont::Game;
     // The game's language: the 3DS system language it reads (English, French, Spanish).
     GameLanguage Language = GameLanguage::English;
+    // The game textures to load for the port's own HUD (UiAtlas::Build's
+    // names); unset: none.
+    std::function<UiArtList()> HudArt;
     // The software keyboard (renaming a file); unset: the game's suggestion.
     std::function<Oot3dNativeGame::NativeA32CtrHostConfig::AlbwKeyboardResult(
         const Oot3dNativeGame::NativeA32CtrHostConfig::AlbwKeyboardRequest&)>
@@ -78,6 +84,13 @@ public:
     // interleaved stereo int16 at AudioSampleRate.
     static constexpr uint32_t AudioSampleRate = Oot3dNativeGame::NativeA32DspHle::NativeSampleRate;
     std::vector<int16_t> TakeAudio() { return std::exchange(mAudio, {}); }
+    // The game's HUD art (empty if it couldn't be read or the GPU couldn't
+    // take it); on the GPU already.
+    const UiAtlas& Art() const { return mArt; }
+    // The game's own text the port's menus use (item names, descriptions).
+    const GameText& Text() const { return mText; }
+    // The game's sounds for the port's menus (empty if they couldn't be read).
+    GameSound& Sound() { return mSound; }
     // Mixing can be switched off when nobody listens (tests); the game still
     // gets its DSP frame interrupts.
     void SetAudioEnabled(bool enabled) { mAudioEnabled = enabled; }
@@ -93,6 +106,9 @@ private:
     Oot3dNativeGame::NativeA32ProcessRunResult RunUntilWait();
 
     std::optional<Oot3dNativeGame::NativeA32ProcessImageManifest> mManifest;
+    // Before the host, whose RomFS hook tells the sounds what the game reads.
+    std::shared_ptr<RomFsPatcher> mRomFs;  // kept for the music streams
+    GameSound mSound;                      // the game's menu sounds and music (albw_sound.h)
     std::unique_ptr<Oot3dNativeGame::NativeA32CtrHostServices> mHost;
     std::unique_ptr<Oot3dNativeGame::NativeA32Process> mProcess;
     std::unique_ptr<albw_gpu::Gpu> mGpu;
@@ -105,6 +121,8 @@ private:
     uint64_t mFrames = 0;
     uint32_t mStateLoads = 0;
     FontReplacement mFont;  // built with the RomFS patches, handed to the GPU once it exists
+    UiAtlas mArt;           // the game's HUD art (albw_ui_atlas.h), on the GPU too
+    GameText mText;         // the game's item names and descriptions (the pause menu)
 };
 
 // Button names used by the control protocol and config files.

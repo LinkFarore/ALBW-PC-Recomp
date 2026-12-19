@@ -1,87 +1,195 @@
 // The pause menu: Start opens a full-screen menu in the style of the older
-// Zeldas (The Minish Cap's especially): pages side by side, L and R to move
-// between them.
+// Zeldas (The Minish Cap's especially), pages side by side, L and R to move
+// between them.  Drawn by the port from the game's own art (albw_ui_atlas.h),
+// map pictures and text (albw_messages.h), and filled from what the player
+// has (albw_game_state.h); nothing is copied from the touch screen and
+// nothing is tapped behind the scenes.  The game is held while it's open.
 //
-//   Items       the game's own Items screen (equip to X / Y, descriptions)
-//   Collection  the game's own Gear screen (pendants, paintings, Maiamai,
-//               Heart Pieces, materials)
-//   Map         the touch screen's map: the world, or the dungeon's floors
-//   Save        save-state slots, the game's own pause screen (Continue /
-//               Quit to the title), back to the game
+//   Items       every item, the cursor, its name and the game's description;
+//               X / Y (or A, for Y) put the item on that button
+//   Gear        the Gear screen's things: equipment, pendants, accessories,
+//               and the counted treasures (Pieces of Heart, Maiamai, materials)
+//   Map         Hyrule's and Lorule's maps (the game's pictures), Link on
+//               them; zoom and pan
+//   Saves       three quick-save slots (A saves, X loads, asking first),
+//               the port's settings, and the game's own pause (Quit)
 //
-// The game's screens stay the game's: the port opens and closes them by
-// tapping the touch screen's tabs behind the scenes and draws them large,
-// with the page tabs (Dear ImGui) over the dimmed picture.  On the Map and
-// Save pages the game is held (nothing moves), except for a moment while
-// the map is touched (zoom, floors, pins), which needs the game to answer.
-// Single-screen layout only; the two-screen layouts keep Start as the game's.
+// Design and look: docs/single-screen-design.md ("The pause menu").
+// On by default (Settings::PortPauseMenu, Esc > Game; off, Start opens the
+// game's own pause).  Single-screen layout only.
 #pragma once
 
+#include "albw_sound.h"
 #include "albw_context.h"
+#include "albw_game_state.h"
 #include "albw_input.h"
-#include "albw_layout.h"
-#include "albw_touch.h"
+#include "albw_ui_draw.h"
 
+#include <array>
 #include <functional>
 #include <string>
+#include <vector>
 
-struct ImFont;
+namespace Oot3dNativeGame {
+class NativeA32Memory;
+}
 
 namespace albw {
+
+class GameText;
 
 enum class PausePage : int { Items = 0, Collection = 1, Map = 2, Save = 3 };
 constexpr int kPausePageCount = 4;
 
+// The mouse, for the menu: where it is (window pixels) and what it did.
+struct PausePointer {
+    bool Present = false;  // over the window
+    float X = 0, Y = 0;
+    bool Moved = false;    // since the last frame (hovering moves the cursor)
+    bool Clicked = false;  // the left button went down
+    float Wheel = 0;       // notches, up positive
+};
+
 class PauseMenu {
 public:
+    // What's in a quick-save slot (shown on its card).
+    struct SlotInfo {
+        bool Exists = false;
+        std::string When;    // "Today 21:05", "18 Dec 2026 21:05"
+        std::string Place;   // "Hyrule", "Eastern Palace"... (may be empty)
+        int Hearts = -1, MaxHearts = -1, Rupees = -1;  // quarter hearts; -1 not known
+    };
     struct Hooks {
         std::function<std::string(int slot)> SaveState, LoadState;  // "" or an error
-        std::function<bool(int slot)> HasState;
+        std::function<SlotInfo(int slot)> Slot;
         std::function<void(const std::string&)> Notify;
+        // How the player's button for an action looks (their binding, their device).
+        std::function<ButtonGlyph(Action)> Glyph;
+        std::function<void()> OpenSettings;
+        std::function<void(MenuSound)> Sound;  // the game's menu sounds (albw_sound.h)
     };
     void SetHooks(Hooks hooks) { mHooks = std::move(hooks); }
+    void SetText(const GameText* text) { mText = text; }
 
     bool IsOpen() const { return mOpen; }
     PausePage Page() const { return mPage; }
 
     // One frame, before the game's input is made.  `pressed` / `held`: the
-    // actions; `touching`: the mouse or pointer touches the touch screen this
-    // frame.  Starts taps through `touch`, and clears from `held` what the
-    // game mustn't see (Start, L, R, B while open...).  Returns true when the
-    // game should be held this frame.
-    bool Update(const ActionSet& pressed, ActionSet& held, const UiState& ui, bool singleLayout, bool touching,
-                TouchInput& touch);
+    // actions; what the menu uses is cleared from `held` (the game doesn't
+    // see it).  `enabled`: Start may open it now (the field, single layout).
+    // `stickX`, `stickY`: the controller's left stick (-1..1, y down).
+    // `player` is refreshed after the menu changes it.  `now`: seconds.
+    // Returns true while the game should be held.
+    bool Update(const ActionSet& pressed, ActionSet& held, float stickX, float stickY, const UiState& ui, bool enabled,
+                PlayerState& player, Oot3dNativeGame::NativeA32Memory& memory, double now,
+                const PausePointer& pointer = {});
+    // It closed during the last Update: the buttons held then mustn't reach
+    // the game until they're let go.
+    bool ClosedThisFrame() const { return mClosedThisFrame; }
+    // `quiet`: without the closing sound (leaving for the game's own pause or a load).
+    void Close(bool quiet = false);
+    void Back();  // Esc: a question's No, else Close
 
-    // The game's buttons to add this frame (the Save page's "pause screen"
-    // presses the game's Start).
+    // The game's Start for this frame (the Saves page's "Quit to title"
+    // opens the game's own pause).
     bool InjectStart() const { return mInjectStart > 0; }
 
-    // For the layout: which page to draw, and whether the game shows that
-    // page's screen yet (else the content waits behind the dimmed picture).
-    void Apply(LayoutState& layout) const;
+    // Over the whole window.
+    void Draw(UiPainter& paint, float width, float height, const PlayerState& player) const;
 
-    // The tabs, the hints and the Save page, over the picture (ImGui, inside
-    // the frontend's frame).  Clicks on tabs and Save rows are handled here.
-    void Draw(ImFont* font, float windowW, float windowH);
+    // The Items page's order: the game's items, then the bottles.
+    static constexpr int kColumns = 5, kRows = 4;
+    static const std::array<Item, kColumns * kRows>& ItemOrder();
+
+    // Design units (a 1920x1080 screen) for hit tests and drawing.
+    struct Box {
+        float X = 0, Y = 0, W = 0, H = 0;
+        bool Contains(float px, float py) const { return px >= X && py >= Y && px < X + W && py < Y + H; }
+    };
 
 private:
-    enum class Screen { Field, Items, Gear, Other };
-    static Screen ScreenOf(const UiState& ui);
-    Screen Wanted() const;
-    void Close();
+    void Play(MenuSound sound) const;
+    void Equip(Item item, bool onX, PlayerState& player, Oot3dNativeGame::NativeA32Memory& memory);
+    void SetPage(PausePage page, const PlayerState& player);
+    void MoveCursorTo(int index, const PlayerState& player);  // on the current page (the bracket glides)
+    Box CursorBox(int index) const;
+    int CursorCount() const;
+    int Neighbour(int from, int dir) const;  // the element that way (wrapping)
+    void RefreshSlots();
+    void Activate(int index, PlayerState& player);  // A on an element
+    void ConfirmYes();
+    void CenterMapOnLink(const PlayerState& player);
+
+    void DrawItems(UiPainter& p, const PlayerState& player) const;
+    void DrawCollection(UiPainter& p, const PlayerState& player) const;
+    void DrawMap(UiPainter& p, const PlayerState& player) const;
+    void DrawSaves(UiPainter& p) const;
+    struct Card {
+        const char* Icon = nullptr;  // null: "?" (not had)
+        std::u16string Name, Body;
+        std::string Footer;          // "On X", a count...
+    };
+    void DrawCard(UiPainter& p, const Box& box, const Card& card) const;
+    void DrawPrompts(UiPainter& p) const;
+    void DrawConfirm(UiPainter& p) const;
+    ButtonGlyph GlyphFor(Action a) const;
 
     Hooks mHooks;
-    bool mOpen = false, mClosing = false;
+    const GameText* mText = nullptr;
+    bool mOpen = false, mClosedThisFrame = false;
     PausePage mPage = PausePage::Items;
-    Screen mScreen = Screen::Other;
-    int mWait = 0;          // frames to let the game answer a tap
-    int mTouchFrames = 0;   // the map was touched lately: let the game run
+    int mPageFrom = 0;         // the page before (the slide's direction)
+    double mNow = 0, mPrevNow = 0, mOpenTime = 0, mPageTime = -10;
+    std::array<int, kPausePageCount> mCursor{};  // each page's
+    Box mCursorFrom;           // the bracket glides from here...
+    double mCursorTime = -10;  // ...since then
+    // Directions: the one held, and when it repeats.
+    int mHeldDir = -1;
+    double mRepeatAt = 0;
+    int mStickDir = -1;        // the stick's, with hysteresis
+    // The Saves page.
+    std::array<SlotInfo, 3> mSlots;
+    std::string mMessage;
+    double mMessageTime = -10;
+    struct Confirm {
+        enum class What { None, Overwrite, Load } Kind = What::None;
+        int Slot = 0;
+        bool Yes = false;  // the focused choice (No first)
+        double Time = 0;
+    } mConfirm;
+    // The Map page: which world (0 Hyrule, 1 Lorule), the zoom (and the one
+    // it eases to), the middle of the view in the map's pixels (0..512).
+    int mMapWorld = 0;
+    float mMapZoom = 1, mMapZoomTarget = 1;
+    float mMapX = 256, mMapY = 256;
+    // The game's own pause (from "Quit to title"): its buttons are the game's.
     int mInjectStart = 0;
-    bool mStartAfterClose = false;  // the Save page's "pause screen": the game's Start once closed
-    int mSaveRow = 0;
-    int mPendingPage = -1;  // a tab clicked in Draw
-    int mPendingRow = -1;   // a Save row clicked in Draw
-    bool mMouseWasDown = false;
+    bool mGamePause = false, mGamePauseSeen = false;
+    double mGamePauseTime = 0;
+    // Feedback for an equip: which button's socket flashes, since when.
+    bool mFlashX = false;
+    double mFlashTime = -10;
+    // The frame's drawing, kept (the layout is built more than once a frame).
+    mutable std::vector<albw_gpu::ScreenQuad> mDrawn;
+    mutable uint64_t mDrawnFrame = ~uint64_t(0);
+    mutable float mDrawnW = 0, mDrawnH = 0;
+    uint64_t mFrame = 0;
+    // Where things were drawn last (design units), for the mouse.
+    struct Hit {
+        Box Area;
+        int Kind = 0;   // 1 a tab, 2 a cursor element, 3 a prompt, 4 a confirm choice
+        int Value = 0;  // the page, element, action or choice
+    };
+    mutable std::vector<Hit> mHits;
+    // Design units to window pixels, set for each Draw.
+    struct View {
+        float U = 1, Ox = 0, Oy = 0;
+        float X(float x) const { return Ox + x * U; }
+        float Y(float y) const { return Oy + y * U; }
+        float S(float s) const { return s * U; }
+    };
+    mutable View mView;
+    mutable float mViewW = 1920, mViewH = 1080;
 };
 
 }  // namespace albw

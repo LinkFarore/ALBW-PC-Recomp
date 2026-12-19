@@ -24,6 +24,8 @@ public:
     // A file's place in the view (offset, size), e.g. "Archive/Lyt_Game.arc".
     std::optional<std::pair<uint64_t, uint64_t>> Find(const std::string& path) const;
     std::vector<uint8_t> Read(uint64_t viewOffset, uint64_t size);
+    // The files in a folder and below it ("World/Sound/stream/"), by path.
+    std::vector<std::string> FilesUnder(const std::string& folder) const;
 
     void Patch(uint64_t viewOffset, std::vector<uint8_t> bytes);
     // Replaces a whole file with new contents of any size: they're appended
@@ -48,6 +50,9 @@ private:
 // to the top-left of the top screen, as in other Zelda games.  Returns a
 // line for the log.
 std::string AddHudLayoutPatches(RomFsPatcher& patcher);
+
+// The named files in a SARC archive: name -> (offset, size) inside it.
+std::map<std::string, std::pair<uint32_t, uint32_t>> SarcFiles(const std::vector<uint8_t>& archive);
 
 // Yaz0 (the game's .szs archives): the decompressed bytes, or empty if damaged.
 std::vector<uint8_t> Yaz0Decode(const std::vector<uint8_t>& in);

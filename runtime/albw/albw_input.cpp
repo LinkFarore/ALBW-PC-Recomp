@@ -78,8 +78,8 @@ InputBindings DefaultBindings() {
     set(Action::Y, K({SDL_SCANCODE_U}, {"x"}));
     set(Action::L, K({SDL_SCANCODE_Q}, {"leftshoulder"}));
     set(Action::R, K({SDL_SCANCODE_E}, {"rightshoulder"}));
-    set(Action::ZL, K({SDL_SCANCODE_1}));
-    set(Action::ZR, K({SDL_SCANCODE_3}));
+    set(Action::ZL, K({}));  // the game doesn't use ZL / ZR
+    set(Action::ZR, K({}));
     set(Action::Start, K({SDL_SCANCODE_RETURN}, {"start"}));
     set(Action::Select, K({SDL_SCANCODE_BACKSPACE}, {"back"}));
     set(Action::DUp, K({SDL_SCANCODE_UP}, {"dpup"}));
@@ -93,9 +93,11 @@ InputBindings DefaultBindings() {
     set(Action::Menu, K({SDL_SCANCODE_ESCAPE}, {"guide"}));
     set(Action::TouchScreen, K({SDL_SCANCODE_TAB}, {"rightstick"}));
     set(Action::Tap, K({}, {"righttrigger"}));
-    set(Action::Items, K({SDL_SCANCODE_R}));
-    set(Action::Gear, K({SDL_SCANCODE_G}));
-    set(Action::Bell, K({SDL_SCANCODE_B}, {"lefttrigger"}));
+    // Shortcuts on number keys: letters would read as the game's own button
+    // names ("B Cancel" isn't the bell).
+    set(Action::Items, K({SDL_SCANCODE_1}));
+    set(Action::Gear, K({SDL_SCANCODE_2}));
+    set(Action::Bell, K({SDL_SCANCODE_3}, {"lefttrigger"}));
     set(Action::MapZoom, K({SDL_SCANCODE_M}));
     set(Action::NextLayout, K({SDL_SCANCODE_F1}));
     set(Action::Enhance, K({SDL_SCANCODE_F2}));

@@ -1,6 +1,7 @@
 // See albw_keyboard.h.
 #include "albw_keyboard.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -10,6 +11,8 @@
 #include <windows.h>
 #include <SDL.h>
 #include <SDL_syswm.h>
+#else
+#include <sys/wait.h>
 #endif
 
 namespace albw {
@@ -155,6 +158,35 @@ KeyboardResult AskForText(SDL_Window* window, const KeyboardRequest& request) {
     return AskWindows(window, request, request.InitialText);
 #else
     (void)window;
+    // The desktop's own entry box (zenity, or kdialog on KDE), if there is
+    // one; otherwise the name the game offered.
+    std::string initial;
+    for (const char16_t c : request.InitialText) {
+        if (c < 0x80) initial += char(c);
+        else if (c < 0x800) initial += char(0xC0 | c >> 6), initial += char(0x80 | (c & 0x3F));
+        else initial += char(0xE0 | c >> 12), initial += char(0x80 | (c >> 6 & 0x3F)), initial += char(0x80 | (c & 0x3F));
+    }
+    // Quoted for the shell: inside '...', a ' becomes '\''.
+    std::string quoted = "'";
+    for (const char ch : initial) quoted += ch == '\'' ? std::string("'\\''") : std::string(1, ch);
+    quoted += "'";
+    const std::string command =
+        "(command -v zenity >/dev/null && zenity --entry --title='Enter a name' --text='Type the name, then press Enter.' "
+        "--entry-text=" + quoted + ") || (command -v kdialog >/dev/null && kdialog --title 'Enter a name' --inputbox "
+        "'Type the name, then press Enter.' " + quoted + ") 2>/dev/null";
+    if (FILE* p = popen(command.c_str(), "r")) {
+        std::string answer;
+        char buf[256];
+        while (std::fgets(buf, sizeof buf, p)) answer += buf;
+        const int status = pclose(p);
+        while (!answer.empty() && (answer.back() == '\n' || answer.back() == '\r')) answer.pop_back();
+        if (status == 0 && !answer.empty()) {
+            std::u16string name = FromUtf8(answer.c_str());
+            if (request.MaxLength > 0 && name.size() > size_t(request.MaxLength)) name.resize(size_t(request.MaxLength));
+            return {name, confirm};
+        }
+        if (status != 0 && WIFEXITED(status) && WEXITSTATUS(status) == 1) return {request.InitialText, 0};  // Cancel
+    }
     return {request.InitialText, confirm};
 #endif
 }

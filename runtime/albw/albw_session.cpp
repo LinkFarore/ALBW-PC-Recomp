@@ -99,6 +99,13 @@ Session::Session(const SessionOptions& options, const GpuFactory& makeGpu) {
         if (patcher->Open(mManifest->RomFsImagePath, mManifest->RomFsImageOffset, mManifest->RomFsImageSize,
                           &patchError)) {
             if (options.HudLayoutPatch) std::fprintf(stderr, "[albw] %s\n", AddHudLayoutPatches(*patcher).c_str());
+            // The game's own words for the port's menus, read before the text
+            // patch replaces the archive they're in.
+            if (options.HudArt)
+                std::fprintf(stderr, "[albw] %s\n",
+                             mText.Load(*patcher, TextFolder(language) + "/LanguageBoot.szs",
+                                        {"is_", "cl_", "L_Item_00_T_Btn_00", "L_Collect_00_T_Btn_00", "Cancel", "OK",
+                                         "cmn_TelephoneCall_"}).c_str());
             if (options.TextPatch) std::fprintf(stderr, "[albw] %s\n", AddTextPatches(*patcher, language).c_str());
             if (options.Font != TextFont::Game) {
                 // The Japanese and Korean fonts are mostly kana, kanji and
@@ -112,9 +119,19 @@ Session::Session(const SessionOptions& options, const GpuFactory& makeGpu) {
                     std::fprintf(stderr, "[albw] text font: kept the game's (not for this version)\n");
                 }
             }
-            if (patcher->PatchCount()) {
-                config.AlbwRomFsReadHook = [patcher](uint64_t offset, std::span<uint8_t> bytes) {
+            if (options.HudArt) {
+                UiArtList list = options.HudArt();
+                list.Characters = mText.Characters();  // the game text's letters, for the menus' lettering
+                list.GameFontFolder = std::string(region->TextPrefix).substr(0, 2);
+                std::fprintf(stderr, "[albw] %s\n", mArt.Build(*patcher, list).c_str());
+            }
+            mRomFs = patcher;
+            std::fprintf(stderr, "[albw] %s\n", mSound.Load(*patcher).c_str());
+            if (patcher->PatchCount() || mSound.Loaded()) {
+                GameSound* sound = mSound.Loaded() ? &mSound : nullptr;
+                config.AlbwRomFsReadHook = [patcher, sound](uint64_t offset, std::span<uint8_t> bytes) {
                     patcher->Apply(offset, bytes);
+                    if (sound) sound->NoteRead(offset, bytes.size());
                 };
                 config.AlbwRomFsExtraSize = patcher->ExtraSize();
             }
@@ -137,6 +154,14 @@ Session::Session(const SessionOptions& options, const GpuFactory& makeGpu) {
         }
     }
     mGpu = makeGpu(mProcess->Memory(), gpu);
+    if (!mArt.Empty()) {
+        if (mGpu->SetUiAtlas(uint32_t(mArt.Pixels().Width), uint32_t(mArt.Pixels().Height), mArt.Pixels().Rgba)) {
+            mArt.ReleasePixels();
+        } else {
+            std::fprintf(stderr, "[albw] UI art: the GPU couldn't take it; the HUD uses the touch screen's pieces\n");
+            mArt.Clear();
+        }
+    }
     for (auto& sheet : mFont.Sheets)
         mGpu->AddReplacementTexture(sheet.GuestBytes, sheet.GuestWidth, sheet.GuestHeight, sheet.Width, sheet.Height,
                                     std::move(sheet.Rgba));

@@ -41,10 +41,12 @@ screen**.
 | | |
 |---|---|
 | **Native code** | All ~26,000 functions of the game recompiled ahead of time to C++. |
-| **One screen** | The top screen fills the window; the touch screen's buttons, rupees and map become a HUD, and its menus slide in beside the picture. |
+| **One screen** | The top screen fills the window; the touch screen's buttons, rupees and map become a HUD drawn from the game's own art, and its menus slide in beside the picture. |
+| **Pause menu** | Start opens Items, Gear, the map of Hyrule and Lorule, and quick saves on one screen, with the game's own sounds and its music playing on. |
 | **Widescreen** | A 16:9 3D view: you see more of Hyrule at the sides instead of black bars. |
 | **Any resolution** | Window any size, borderless or exclusive fullscreen, 3D drawn to match your screen (up to 10× the 3DS). |
 | **Controllers** | Xbox, PlayStation and other controllers through SDL; every button rebindable. |
+| **Windows and Linux** | A Windows zip and a native Linux build (x86-64, Vulkan) from the same source. |
 | **No touch screen needed** | Mouse, a controller pointer on the right stick, and one-button shortcuts for everything the stylus did. |
 | **In-game menu** | Display, graphics, HUD, texture packs, audio, controls and save states. |
 | **Texture packs** | Azahar/Citra packs work as they are; dump the game's textures to make your own. |
@@ -77,11 +79,11 @@ screen**.
 
 ## Getting started
 
-1. **Download** the latest release from the [Releases page](https://github.com/LinkFarore/ALBW-PC-Recomp/releases/latest) and unzip it anywhere.
+1. **Download** the latest release from the [Releases page](https://github.com/LinkFarore/ALBW-PC-Recomp/releases/latest) (the `windows-x64.zip`, or the `linux-x64.tar.gz`) and unpack it anywhere.
 2. **Add your dump**: copy your decrypted *A Link Between Worlds* `.3ds`, `.cci` or
    `.cia` into the same folder (or the folder above it). Any region works: USA, Europe,
    Japan or Korea.
-3. **Start `albw.exe`.** The first start takes a few seconds to prepare the game from
+3. **Start `albw.exe`** (`./albw` on Linux). The first start takes a few seconds to prepare the game from
    your dump; the dump stays where it is and is read in place.
 4. *(Optional)* **Bring your saves**: put all four of `Save_0.bin`, `Save_1.bin`, `Save_2.bin` and
    `SaveCommon.bin` from your 3DS (backed up with Checkpoint or JKSM) in the `save`
@@ -119,16 +121,12 @@ Every control can be changed in the menu's **Controls** page.
 | | Keyboard and mouse | Controller |
 |---|---|---|
 | Touch | Click anything drawn from the touch screen | Right stick moves a pointer, RT touches (hold to drag) |
-| Items menu | R (or Select) | Back |
-| Gear menu | G | |
-| Irene's bell | B, or click the bell beside the rupees | LT |
+| Items menu | 1 (or Select) | Back |
+| Gear menu | 2 | |
+| Irene's bell | 3, or click the bell beside the rupees | LT |
 | Zoom the map | M | |
 | Show the whole touch screen | Tab | Right stick click |
 | Menu | Esc | Guide, or Back + Start |
-
-**Start** opens the pause menu (single-screen layout, in the field): **Items**, **Collection**,
-**Map** and **Save**, with L / R to move between them and B or Start to go back. Its Save page
-has the save-state slots and the game's own pause screen (Continue / Quit).
 
 F1 changes the layout · F2 enhanced colour · F5 / F8 quick save / load · F11 fullscreen
 
@@ -141,7 +139,8 @@ game writes every texture it uses to `dump/textures/00040000000EC300/`.
 
 ## Troubleshooting
 
-- **The game crashed.** `albw.log` next to `albw.exe` says where. Please
+- **The game crashed.** `albw.log` next to `albw.exe` says where. If you've started the
+  game again since, the crashed run's log is `albw.previous.log`. Please
   [open an issue](https://github.com/LinkFarore/ALBW-PC-Recomp/issues/new/choose) and
   attach it.
 - **Something looks or behaves wrong.** Run **Run self-test.bat**: it plays through the

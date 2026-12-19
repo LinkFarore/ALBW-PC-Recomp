@@ -21,7 +21,6 @@ namespace {
 namespace fs = std::filesystem;
 
 #include "menu_font.inc"  // kMenuFont: Roboto Medium (Apache-2.0), embedded at build time
-#include "rocknroll_font.inc"  // kRocknRollTtf: RocknRoll One (SIL OFL 1.1), for the pause menu
 
 constexpr float kFontPixels = 32.0f;  // the atlas size; the UI scales it to the window
 
@@ -140,9 +139,6 @@ void Menu::Init(SDL_Window* window) {
     cfg.FontDataOwnedByAtlas = false;
     cfg.OversampleH = 2;
     io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(kMenuFont), int(sizeof kMenuFont), kFontPixels, &cfg);
-    // The pause menu's lettering (the menu itself stays in Roboto, the first font).
-    mPauseFont = io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(kRocknRollTtf), int(sizeof kRocknRollTtf),
-                                                48.0f, &cfg);
     ImGui_ImplSDL2_InitForVulkan(window);
 }
 
@@ -316,6 +312,11 @@ void Menu::DrawGame() {
     if (ImGui::Button("Back to the game", {w, 0})) SetOpen(false);
     ImGui::Spacing();
     Check("Pause while the menu is open", &mSettings.PauseInMenu) ? Changed() : void();
+    Check("Start opens the port's pause menu", &mSettings.PortPauseMenu,
+          "Items, gear, the map and quick saves on one screen. Off, Start opens the game's own pause "
+          "(Continue / Quit).")
+        ? Changed()
+        : void();
     Check("Keep Play Coins full (next start)", &mSettings.FullPlayCoins,
           "Hint Ghosts take Play Coins, which the 3DS gives you for walking around with it. On PC they're "
           "kept at 300 instead.")
@@ -575,7 +576,8 @@ void Menu::DrawHud() {
     ImGui::Spacing();
     if (Check("Original top-screen HUD (next start)", &mSettings.OriginalHud,
               "Keeps the hearts and the A prompt where the 3DS has them instead of moving them for the "
-              "single-screen HUD."))
+              "single-screen HUD. A save state made with the other choice brings its hearts back with "
+              "it, so the rupees may cover them until the game is started again."))
         Changed();
 }
 
@@ -730,7 +732,11 @@ void Menu::DrawCapturePopup() {
 void Menu::DrawAbout(const Status& status) {
     Heading("The Legend of Zelda: A Link Between Worlds, PC port");
 #ifdef ALBW_VERSION
+#ifdef ALBW_TEST_HOOKS
+    ImGui::Text("Version %s (TEST BUILD: not for release)", ALBW_VERSION);
+#else
     ImGui::Text("Version %s", ALBW_VERSION);
+#endif
 #endif
     Help("A native recompilation of the 3DS game, played from your own dump of the cartridge. "
          "No game data is included with the port.");
@@ -770,18 +776,13 @@ void Menu::DrawUpdates() {
             ImGui::TextWrapped("%s", u.Error().c_str());
             ImGui::PopStyleColor();
         }
-        const std::string latest = u.Latest();
-        if (!latest.empty() && CompareVersions(latest,
-#ifdef ALBW_VERSION
-                                               ALBW_VERSION
-#else
-                                               "0"
-#endif
-                                               ) > 0) {
-            ImGui::Text("Version %s is available.", latest.c_str());
+        if (u.CanInstall()) {
+            ImGui::Text("Version %s is available.", u.Latest().c_str());
             if (ImGui::Button("Download and install", {w, 0})) u.Install();
-            Help("Replaces the program's files; your saves, settings, save states and texture packs stay "
-                 "as they are. About 36 MB.");
+            std::string help = "Replaces the program's files; your saves, settings, save states and texture "
+                               "packs stay as they are.";
+            if (const uint64_t mb = (u.DownloadSize() + 500000) / 1000000) help += " About " + std::to_string(mb) + " MB.";
+            Help(help.c_str());
             const std::string notes = u.Notes();
             if (!notes.empty()) {
                 ImGui::Spacing();
@@ -795,6 +796,11 @@ void Menu::DrawUpdates() {
         if (ImGui::Button("Open the Releases page", {w, 0})) SDL_OpenURL(u.ReleasesPage().c_str());
         break;
     }
+    case State::ReleasesOnly:
+        ImGui::Text("Version %s is out.", u.Latest().c_str());
+        ImGui::TextWrapped("%s Get it from the Releases page.", u.Error().c_str());
+        if (ImGui::Button("Open the Releases page", {w, 0})) SDL_OpenURL(u.ReleasesPage().c_str());
+        break;
     case State::Downloading: {
         ImGui::Text("Downloading version %s...", u.Latest().c_str());
         ImGui::ProgressBar(u.Progress(), {w * 1.5f, 0});
