@@ -8,9 +8,12 @@
 #pragma once
 
 #include "albw_context.h"
+#include "albw_dungeon_map.h"
 #include "albw_game_state.h"
 #include "albw_gpu.h"
+#include "albw_ui_draw.h"
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -43,6 +46,7 @@ struct LayoutState {
     bool UserToggle = false;
     HudVisibility Hud;
     bool Enhance = false;  // the optional contrast/colour look (F2)
+    albw_gpu::PictureSettings Picture;  // brightness, colour filter, FXAA...
     // The minimap (field HUD): shown at all, its size and opacity.
     bool ShowMinimap = true;
     // Widescreen: the top screen's buffer holds a 16:9 view squeezed into
@@ -62,16 +66,35 @@ struct LayoutState {
     // software renderer, or art missing), from pieces of the touch screen.
     const UiAtlas* Art = nullptr;  // null: no art (or not all of it)
     PlayerState Player;
+    // In a dungeon: its floor maps and the rooms seen (the minimap is drawn
+    // from them instead of the touch screen's).
+    const DungeonMapArt* Dungeon = nullptr;
+    DungeonState DungeonRooms;
     // The HUD's button letters: the controller's (Xbox) rather than the
     // 3DS's, after the player last used a controller.
     bool PadButtonLetters = false;
     // The pause menu while it's open (albw_pause.h): drawn over the dimmed
     // picture instead of the HUD.
     const PauseMenu* Pause = nullptr;
+    // Screens without the field UI (no lower-screen UI object): the title's
+    // prompt and the story's caption read from the game (albw_screen_texts.h)
+    // are drawn over the picture; anything else on the touch screen (the
+    // file select) comes up as a panel over the picture, unless it's blank.
+    std::u16string TitleText, StoryText;
+    float TitleOpacity = 0, StoryOpacity = 0;
+    bool TitleScreen = false;   // the title is up (its prompt blinks within it)
+    bool StoryScreen = false;   // the story over paintings is up (between its captions too)
+    bool BottomBlank = false;   // the touch screen shows nothing (one colour)
+    // The game's button icons in its text (0..5: A B X Y L R) as the
+    // player's own buttons.
+    std::function<ButtonGlyph(int)> Glyphs;
     bool TouchOverlay() const { return (Context != UiContext::Field) != UserToggle; }
 };
 
 albw_gpu::ScreenLayout ComputeLayout(const LayoutState& state, int width, int height);
+
+// The touch screen shows one flat colour (nothing to bring up).
+bool ScreenBlank(const albw_gpu::Screen& thumb);
 
 // The game art the field HUD draws with (for UiAtlas::Build), and whether
 // an atlas has all of it that the HUD can't do without.

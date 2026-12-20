@@ -6,6 +6,7 @@
 #include "albw_ui_draw.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <set>
 #include <array>
 #include <cmath>
@@ -381,8 +382,8 @@ void AddFieldHudArt(ScreenLayout& l, float s, float ox, float oy, const LayoutSt
 
     // The minimap: on the overworld, the game's own map picture around Link
     // (sharp at any size, his head where he is) in the game's gold-cornered
-    // frame; elsewhere (dungeons, houses, caves) still the touch screen's
-    // (AddFieldHud's), which knows the rooms seen.
+    // frame; in dungeons, the floor drawn from the game's pictures (below);
+    // elsewhere (houses, caves) still the touch screen's (AddFieldHud's).
     const char* mapKey = player.Course == kCourseFieldLight  ? "Map:FieldLight"
                          : player.Course == kCourseFieldDark ? "Map:FieldDark"
                                                              : nullptr;
@@ -411,9 +412,74 @@ void AddFieldHudArt(ScreenLayout& l, float s, float ox, float oy, const LayoutSt
         p.NineSlice("SRC_WinFrame_02", "SRC_WinFrame_02#h", "SRC_WinFrame_02#v", "", x - 2 * s, y - 2 * s, w + 4 * s,
                     h + 4 * s, 14 * s);
     }
+    // In a dungeon: Link's floor as the touch screen shows it (the game's
+    // stone panel, the rooms not seen covered, the stairs, Link), whole,
+    // with the floor's name; while the touch screen shows its map.
+    const DungeonMapArt* dungeon = state.Dungeon;
+    const DungeonPiece* floor = dungeon ? dungeon->FloorPiece(state.DungeonRooms.LinkFloor) : nullptr;
+    const bool nativeDungeon = floor && player.PositionValid && art.Find(floor->Key) &&
+                               art.Find("DungeonMapBase_00") && art.Find("SRC_WinFrame_02") &&
+                               vis.DungeonMap > 0.5f;
+    if (nativeDungeon && state.ShowMinimap && vis.Map > 0.01f) {
+        // The base's recessed part (as the pause menu's Map page draws it).
+        constexpr float kBaseX0 = 70, kBaseY0 = 79, kBaseX1 = 251, kBaseY1 = 251, kBaseCentre = 160,
+                        kMapOnBase = 0.9375f;
+        const float scale = 0.5f * s * state.MinimapScale;
+        const float h = std::round(150 * scale), w = std::round(h * (kBaseX1 - kBaseX0) / (kBaseY1 - kBaseY0));
+        const float x = std::round(X(400 - 7) - w), y = std::round(Y(240 - (state.OriginalGameHud ? 46 : 7)) - h);
+        const float bs = h / (kBaseY1 - kBaseY0), ms = bs * kMapOnBase;
+        const float left = x + (kBaseCentre - kBaseX0) * bs - dungeon->Size / 2.0f * ms;
+        const float top = y + (kBaseCentre - kBaseY0) * bs - dungeon->Size / 2.0f * ms;
+        UiPainter p(l, art);
+        p.SetOpacity(vis.Map * state.MinimapOpacity);
+        p.Rect(x - 2 * s, y - 1 * s, w + 4 * s, h + 4 * s, 0x60000000, 6 * s);
+        p.SpritePart("DungeonMapBase_00", kBaseX0 / 256, kBaseY0 / 256, kBaseX1 / 256, kBaseY1 / 256, x, y, w, h);
+        // Every piece from one origin snapped to the pixel (the covers meet
+        // the floor's own edges).
+        const float ox = std::round(left), oy = std::round(top);
+        auto piece = [&](const DungeonPiece& pc, uint32_t tint) {
+            const float x0 = ox + std::round(pc.X * ms), x1 = ox + std::round((pc.X + pc.W) * ms);
+            const float y0 = oy + std::round(pc.Y * ms), y1 = oy + std::round((pc.Y + pc.H) * ms);
+            p.Sprite(pc.Key, x0, y0, x1 - x0, y1 - y0, tint);
+        };
+        piece(*floor, 0xFFFFFFFF);
+        for (const auto& r : dungeon->Rooms)
+            if (r.Floor == floor->Floor && !state.DungeonRooms.RoomShown(r.Floor, r.Room)) piece(r, 0xFF504132);
+        const float mark = 11 * s * std::sqrt(state.MinimapScale);
+        for (const auto& icon : dungeon->Icons) {
+            if (icon.Floor != floor->Floor) continue;
+            bool shown = true;
+            for (int room : icon.Rooms) shown = shown && state.DungeonRooms.RoomShown(icon.Floor, room);
+            if (!shown) continue;
+            const auto [tx, tz] = dungeon->TexelOf(icon.X, icon.Z, icon.ShiftX, icon.ShiftY);
+            const char* key = icon.Kind == DungeonIcon::What::StairUp     ? "MapIconStairUp"
+                              : icon.Kind == DungeonIcon::What::StairDown ? "MapIconStairDown"
+                                                                          : "MapIconEntrance";
+            p.Sprite(key, left + tx * ms - mark / 2, top + tz * ms - mark / 2, mark, mark);
+        }
+        const auto [lx, lz] = dungeon->TexelOf(player.PosX, player.PosZ);
+        const int tunic = player.Level(Gear::Tunic);
+        const char* head = tunic == 3 ? "MapIcon16LinkB" : tunic == 4 ? "MapIcon16LinkR" : "MapIcon16LinkG";
+        const float hx = std::clamp(left + lx * ms, x, x + w), hy = std::clamp(top + lz * ms, y, y + h);
+        const float hs = 15 * s * std::sqrt(state.MinimapScale);
+        p.Rect(hx - hs * 0.62f, hy - hs * 0.62f, hs * 1.24f, hs * 1.24f, 0x90000000, hs * 0.62f);
+        p.SpriteFit(head, hx - hs / 2, hy - hs / 2, hs, hs);
+        p.SetOpacity(vis.Map * std::min(1.0f, state.MinimapOpacity + 0.1f));
+        p.NineSlice("SRC_WinFrame_02", "SRC_WinFrame_02#h", "SRC_WinFrame_02#v", "", x - 2 * s, y - 2 * s, w + 4 * s,
+                    h + 4 * s, 14 * s);
+        // The floor's name on a tab over the frame's top edge (clear of the
+        // map).
+        const std::string name = floor->Floor < 0 ? "B" + std::to_string(-floor->Floor)
+                                                  : std::to_string(floor->Floor) + "F";
+        const float ts = 11 * s * std::sqrt(state.MinimapScale), tw = p.TextWidth("title", name, ts);
+        const float tabH = ts * 1.2f, tabX = x + 10 * s, tabY = y - 2 * s - tabH * 0.6f;
+        p.Rect(tabX - s, tabY - s, tw + 10 * s, tabH + 2 * s, 0xFF7CD8F2, 4 * s);
+        p.Rect(tabX, tabY, tw + 8 * s, tabH, 0xF0101820, 3 * s);
+        p.Text("title", name, tabX + 4 * s, tabY + tabH * 0.04f, ts, 0xFFD9EEF6);
+    }
     LayoutState rest = state;
     rest.Hud.X = rest.Hud.Y = rest.Hud.B = rest.Hud.Rupees = rest.Hud.Bell = 0;
-    if (nativeMap) rest.Hud.Map = 0;
+    if (nativeMap || nativeDungeon) rest.Hud.Map = 0;
     AddFieldHud(l, s, ox, oy, rest);
 }
 
@@ -445,7 +511,96 @@ std::array<float, 3> Fit(float contentW, float contentH, int width, int height) 
     return {s, (width - contentW * s) / 2, (height - contentH * s) / 2};
 }
 
+// The top screen fills the window; over it, by what the game shows:
+//  - the title: its prompt ("Press A", the game's words, the player's own
+//    button) on the game's pause-screen plate under the logo;
+//  - the story told over paintings: its words as a caption along the bottom;
+//  - otherwise (the file select and its dialogs): the whole touch screen as
+//    a panel in the upper middle, clear of the file details the top screen
+//    shows along its bottom, over the picture dimmed a little.  A touch
+//    screen showing nothing (black, one colour) isn't brought up.
+void AddNoUiOverlay(ScreenLayout& l, float s, float ox, float oy, const LayoutState& state) {
+    UiPainter p(l, *state.Art);
+    if (state.Glyphs) p.SetButtonGlyphs(state.Glyphs);
+    const float topW = kTopW * state.TopStretch * s, topH = kTopH * s;
+    auto X = [&](float x) { return ox + x * s * state.TopStretch; };
+    auto Y = [&](float y) { return oy + y * s; };
+    constexpr uint32_t kCream = 0xFFD9EEF6;
+    // Words the port's lettering hasn't got letters for (the Japanese and
+    // Korean versions): the touch screen as it is, as a panel, instead.
+    const bool titleDrawable = state.TitleText.empty() || p.CanDraw("title", state.TitleText);
+    const bool storyDrawable = state.StoryText.empty() || p.CanDraw("text", state.StoryText);
+    if (state.TitleScreen && titleDrawable) {
+        if (state.TitleOpacity > 0.01f && !state.TitleText.empty()) {
+            // Under the logo's "A Link Between Worlds" banner, left of the
+            // Triforce's lowest point and above the copyright line.
+            const float size = 15 * s, padX = 14 * s, h = 25 * s;
+            const float w = p.TextWidth("title", state.TitleText, size) + 2 * padX;
+            const float cx = X(152), cy = Y(190);
+            const float x = cx - w / 2, y = cy - h / 2;
+            p.SetOpacity(state.TitleOpacity);
+            // A soft shadow under it, a little lower than the plate.
+            const uint32_t shade = uint32_t(std::lround(0x55 * state.TitleOpacity)) << 24;
+            l.Extra.push_back(Solid(x + 2 * s, y + 2.5f * s, w - 4 * s, h, shade, albw_gpu::Mask::RoundRect, h / 2));
+            // The plate: the pause screen's (BtnPause_00), ends mirrored.
+            const float k = h / 47.0f, th = 64 * k, ty = y - 9 * k, cap = std::min(32 * k, w / 2);
+            p.Sprite("BtnPause_00", x, ty, cap, th);
+            p.SpriteFlipped("BtnPause_00", x + w - cap, ty, cap, th, true, false);
+            if (w > 2 * cap) p.Sprite("BtnPause_00#mid", x + cap - 1, ty, w - 2 * cap + 2, th);
+            p.Text("title", state.TitleText, cx, cy - p.LineHeight("title", size) / 2, size, kCream,
+                   UiPainter::Align::Center);
+            p.SetOpacity(1);
+            // Clicking it touches the touch screen (the title takes a touch too).
+            l.Hotspots.push_back({x, y, w, h, int(kBottomW / 2), int(kBottomH / 2)});
+        }
+        return;
+    }
+    if (state.StoryScreen && storyDrawable) {
+        if (state.StoryOpacity <= 0.01f || state.StoryText.empty()) return;  // between captions: the painting alone
+        // A caption band along the bottom of the picture.
+        const float size = std::max(13.0f, 11.5f * s), wrap = std::min(topW * 0.8f, 1100.0f * s / 3);
+        const float th = p.TextHeight("text", state.StoryText, size, wrap);
+        const float pad = 10 * s, bandH = th + 2 * pad;
+        const float y = oy + topH - bandH - 8 * s;
+        p.SetOpacity(state.StoryOpacity);
+        const uint32_t band = uint32_t(std::lround(0xB0 * state.StoryOpacity)) << 24;
+        l.Extra.push_back(
+            Solid(ox + (topW - wrap) / 2 - 3 * pad, y, wrap + 6 * pad, bandH, band, albw_gpu::Mask::RoundRect, 8 * s));
+        p.Text("text", state.StoryText, ox + topW / 2, y + pad, size, kCream, UiPainter::Align::Center, wrap);
+        p.SetOpacity(1);
+        return;
+    }
+    // (The title's and story's scenes are known to be safe for the panel.)
+    if (state.BottomBlank && !state.TitleScreen && !state.StoryScreen) return;
+    // The touch screen as a panel: 62% of the picture's height, its top 4%
+    // down, centred.
+    const float ph = topH * 0.62f, pw = ph * kBottomW / kBottomH;
+    const float px = ox + (topW - pw) / 2, py = oy + topH * 0.04f;
+    l.Extra.push_back(Solid(ox, oy, topW, topH, 0x40000000, albw_gpu::Mask::None));
+    l.Extra.push_back(Solid(px - 3 * s, py, pw + 6 * s, ph + 5 * s, 0x70000000, albw_gpu::Mask::RoundRect, 6 * s));
+    l.Extra.push_back(Solid(px - 1.5f * s, py - 1.5f * s, pw + 3 * s, ph + 3 * s, 0xFF10263A, albw_gpu::Mask::RoundRect,
+                            4 * s));
+    ScreenRect r{px, py, pw, ph};
+    r.Shape = albw_gpu::Mask::RoundRect;
+    r.Radius = 3 * s;
+    l.Extra.push_back({1, r});
+}
+
 }  // namespace
+
+bool ScreenBlank(const albw_gpu::Screen& thumb) {
+    if (thumb.Rgba.empty()) return false;
+    // One colour within a few steps (a black screen, a plain fill).
+    int lo[3] = {255, 255, 255}, hi[3] = {0, 0, 0};
+    for (size_t i = 0; i < thumb.Rgba.size(); i += 3) {
+        const uint32_t px = thumb.Rgba[i];
+        for (int c = 0; c < 3; ++c) {
+            const int v = int(px >> (8 * c)) & 0xFF;
+            lo[c] = std::min(lo[c], v), hi[c] = std::max(hi[c], v);
+        }
+    }
+    return hi[0] - lo[0] < 12 && hi[1] - lo[1] < 12 && hi[2] - lo[2] < 12;
+}
 
 ScreenLayout ComputeLayout(const LayoutState& state, int width, int height) {
     ScreenLayout l;
@@ -453,6 +608,7 @@ ScreenLayout ComputeLayout(const LayoutState& state, int width, int height) {
     l.Width = width;
     l.Height = height;
     l.Enhance = state.Enhance ? 1.0f : 0.0f;
+    l.Picture = state.Picture;
     switch (state.Kind) {
     case LayoutKind::Single: {
         const auto [s, ox, oy] = Fit(topW, kTopH, width, height);
@@ -462,10 +618,24 @@ ScreenLayout ComputeLayout(const LayoutState& state, int width, int height) {
             state.Pause->Draw(paint, float(width), float(height), state.Player);
             break;
         }
-        if (state.TouchOverlay()) {
-            // Both screens side by side, as large as they fit: menus, the
-            // title and file select use both (a menu on the touch screen, its
-            // descriptions and the file details on the top screen).
+        // The story told over paintings (a field scene of its own): its
+        // words as captions, no field HUD.
+        const bool story = state.StoryScreen && !state.UserToggle;
+        if ((story || (state.TouchOverlay() && state.Context == UiContext::Unknown && !state.UserToggle)) &&
+            state.Art) {
+            // No field UI (the title, file select, story, loads): the
+            // picture fills the window and what the touch screen says comes
+            // over it.
+            AddNoUiOverlay(l, s, ox, oy, state);
+            break;
+        }
+        // Tab without the field UI: the whole touch screen beside the
+        // picture, whatever the overlay above decided (a way back to it).
+        const bool wholeTouch = state.Context == UiContext::Unknown && state.UserToggle;
+        if (state.TouchOverlay() || wholeTouch) {
+            // Both screens side by side, as large as they fit: menus use
+            // both (a menu on the touch screen, its descriptions on the top
+            // screen).
             const float gap = 8;
             const auto [ps, px, py] = Fit(topW + gap + kBottomW, kTopH, width, height);
             l.Top = {px, py, topW * ps, kTopH * ps};
@@ -562,6 +732,11 @@ UiArtList HudArt(float lettering) {
         list.Art.push_back(map);
     }
     for (const char* link : {"MapIcon16LinkG", "MapIcon16LinkB", "MapIcon16LinkR"}) add("Archive/Lyt_Field.arc", link);
+    // The dungeon maps (albw_dungeon_map.h): the touch screen's stone base,
+    // the stairs and entrance marks, the keys.
+    for (const char* name : {"DungeonMapBase_00", "MapIconStairUp", "MapIconStairDown", "MapIconEntrance"})
+        add("Archive/Lyt_Dungeon.arc", name);
+    for (const char* name : {"KeySmall_00", "KeyBoss_00"}) add(game, name);
     // The Collection page (Lyt_Collect.arc's pictures).
     const std::string collect = "Archive/Lyt_Collect.arc";
     for (const char* name :
@@ -576,6 +751,42 @@ UiArtList HudArt(float lettering) {
     // Dark lettering on the game's parchment: no outline.
     list.Fonts.push_back({"body", TextFont::RocknRollOne, 44 * k, 0.0f});
     list.Fonts.push_back({"heading", TextFont::ReggaeOne, 60 * k, 0.0f});
+    // The PlayStation buttons' marks for the prompts (white, antialiased:
+    // tinted where they're drawn), 96 pixels square.
+    for (const char* key : {"ps-cross", "ps-circle", "ps-triangle", "ps-square"}) {
+        constexpr int n = 96;
+        const float c = n / 2.0f, k = n * 0.36f, stroke = n * 0.13f;
+        auto segment = [](float px, float py, float ax, float ay, float bx, float by) {
+            const float dx = bx - ax, dy = by - ay;
+            const float t = std::clamp(((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy), 0.0f, 1.0f);
+            return std::hypot(px - (ax + t * dx), py - (ay + t * dy));
+        };
+        Image image;
+        image.Width = image.Height = n;
+        image.Rgba.resize(size_t(n) * n);
+        const std::string mark = key;
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x) {
+                const float px = x + 0.5f, py = y + 0.5f;
+                float d;
+                if (mark == "ps-cross")
+                    d = std::min(segment(px, py, c - k, c - k, c + k, c + k), segment(px, py, c - k, c + k, c + k, c - k));
+                else if (mark == "ps-circle")
+                    d = std::abs(std::hypot(px - c, py - c) - k);
+                else if (mark == "ps-triangle") {
+                    const float top = c - k, bottom = c + k * 0.62f;
+                    d = std::min({segment(px, py, c, top, c - k, bottom), segment(px, py, c - k, bottom, c + k, bottom),
+                                  segment(px, py, c + k, bottom, c, top)});
+                } else {
+                    const float h = k * 0.85f;
+                    d = std::min({segment(px, py, c - h, c - h, c + h, c - h), segment(px, py, c + h, c - h, c + h, c + h),
+                                  segment(px, py, c + h, c + h, c - h, c + h), segment(px, py, c - h, c + h, c - h, c - h)});
+                }
+                const float a = std::clamp(stroke / 2 + 0.5f - d, 0.0f, 1.0f);
+                image.Rgba[size_t(y) * n + x] = uint32_t(std::lround(a * 255)) << 24 | 0x00FFFFFF;
+            }
+        list.Drawn.emplace_back(key, std::move(image));
+    }
     return list;
 }
 

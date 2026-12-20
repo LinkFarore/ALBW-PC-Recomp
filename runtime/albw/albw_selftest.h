@@ -16,6 +16,8 @@
 
 namespace albw {
 
-int RunSelfTest(const std::filesystem::path& baseDir, int soakMinutes);
+// `userDir`: where the game keeps its saves and data (the program's folder,
+// or RecompLauncher's data folder).
+int RunSelfTest(const std::filesystem::path& userDir, int soakMinutes);
 
 }  // namespace albw

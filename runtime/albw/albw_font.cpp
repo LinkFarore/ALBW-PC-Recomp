@@ -117,10 +117,144 @@ float Smooth(float e0, float e1, float x) {
     return t * t * (3 - 2 * t);
 }
 
+// One button icon into a cell's masks (`fill`: the text's colour, `edge`:
+// the outline's), over the box (x0, y0)-(x1, y1) the game's icon fills, in
+// replacement pixels: a ring in the text colour round a middle in the
+// outline colour, with the symbol in the text colour; an outline outside.
+void DrawButtonIcon(const ButtonIcon& icon, float x0, float y0, float x1, float y1, int cw, int ch,
+                    std::vector<float>& fill, std::vector<float>& edge) {
+    const float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const float rx = (x1 - x0) / 2 - kOutline * 0.6f, ry = (y1 - y0) / 2 - kOutline * 0.6f;
+    const float ring = std::max(3.0f, rx * 0.16f);
+    const bool round = icon.Kind == ButtonIcon::Shape::Round;
+    const float corner = round ? 0 : std::min(rx, ry) * 0.45f;
+    // Signed distance to the shape's border (negative inside).
+    auto shape = [&](float x, float y) {
+        if (round) return std::hypot((x - cx) / rx, (y - cy) / ry) * std::min(rx, ry) - std::min(rx, ry);
+        const float qx = std::abs(x - cx) - (rx - corner), qy = std::abs(y - cy) - (ry - corner);
+        return std::hypot(std::max(qx, 0.0f), std::max(qy, 0.0f)) + std::min(std::max(qx, qy), 0.0f) - corner;
+    };
+    // The symbol's mask, 0..1, over the middle.
+    std::vector<float> mark(size_t(cw) * ch, 0.0f);
+    const float inner = std::min(rx, ry) - ring;  // the middle's half size
+    const float stroke = std::max(2.5f, inner * 0.22f);
+    auto segment = [&](float px, float py, float ax, float ay, float bx, float by) {
+        const float dx = bx - ax, dy = by - ay;
+        const float t = std::clamp(((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy), 0.0f, 1.0f);
+        return std::hypot(px - (ax + t * dx), py - (ay + t * dy));
+    };
+    if (icon.Symbol != ButtonIcon::Mark::None) {
+        const float k = inner * 0.62f;
+        for (int y = 0; y < ch; ++y)
+            for (int x = 0; x < cw; ++x) {
+                const float px = x + 0.5f, py = y + 0.5f;
+                float d = 1e9f;
+                switch (icon.Symbol) {
+                case ButtonIcon::Mark::Cross:
+                    d = std::min(segment(px, py, cx - k, cy - k, cx + k, cy + k),
+                                 segment(px, py, cx - k, cy + k, cx + k, cy - k));
+                    break;
+                case ButtonIcon::Mark::Circle: d = std::abs(std::hypot(px - cx, py - cy) - k); break;
+                case ButtonIcon::Mark::Triangle: {
+                    const float ty = cy - k, by = cy + k * 0.62f, hx = k * 1.0f;
+                    d = std::min({segment(px, py, cx, ty, cx - hx, by), segment(px, py, cx - hx, by, cx + hx, by),
+                                  segment(px, py, cx + hx, by, cx, ty)});
+                    break;
+                }
+                case ButtonIcon::Mark::Square: {
+                    const float h = k * 0.85f;
+                    d = std::min({segment(px, py, cx - h, cy - h, cx + h, cy - h), segment(px, py, cx + h, cy - h, cx + h, cy + h),
+                                  segment(px, py, cx + h, cy + h, cx - h, cy + h), segment(px, py, cx - h, cy + h, cx - h, cy - h)});
+                    break;
+                }
+                default: break;
+                }
+                mark[size_t(y) * cw + x] = std::clamp(stroke / 2 + 0.5f - d, 0.0f, 1.0f);
+            }
+    } else if (!icon.Label.empty()) {
+        // The label in RocknRoll One, as large as fits the middle.
+        stbtt_fontinfo font{};
+        if (stbtt_InitFont(&font, kRocknRollTtf, stbtt_GetFontOffsetForIndex(kRocknRollTtf, 0))) {
+            const float boxW = inner * (round ? 1.5f : 1.65f), boxH = inner * 1.75f;
+            float scale = stbtt_ScaleForPixelHeight(&font, boxH);
+            // The label's letters (UTF-8 to code points).
+            std::u32string letters;
+            for (size_t i = 0; i < icon.Label.size();) {
+                const unsigned char b = static_cast<unsigned char>(icon.Label[i]);
+                const int extra = b >= 0xF0 ? 3 : b >= 0xE0 ? 2 : b >= 0xC0 ? 1 : 0;
+                char32_t c = extra ? char32_t(b & (0x3F >> extra)) : char32_t(b);
+                for (int k = 1; k <= extra && i + k < icon.Label.size(); ++k)
+                    c = c << 6 | (static_cast<unsigned char>(icon.Label[i + k]) & 0x3F);
+                letters += c;
+                i += size_t(extra) + 1;
+            }
+            auto width = [&](float sc) {
+                float w = 0;
+                for (char32_t c : letters) {
+                    int adv = 0, lsb = 0;
+                    stbtt_GetCodepointHMetrics(&font, int(c), &adv, &lsb);
+                    w += adv * sc;
+                }
+                return w;
+            };
+            if (width(scale) > boxW) scale *= boxW / width(scale);
+            int ascent = 0, descent = 0, gap = 0;
+            stbtt_GetFontVMetrics(&font, &ascent, &descent, &gap);
+            // Capitals centred: the cap height is about 0.7 of the ascent.
+            const float baseline = cy + ascent * scale * 0.35f;
+            float pen = cx - width(scale) / 2;
+            for (char32_t ch32 : letters) {
+                const int c = int(ch32);
+                int adv = 0, lsb = 0, bx0, by0, bx1, by1;
+                stbtt_GetCodepointHMetrics(&font, c, &adv, &lsb);
+                stbtt_GetCodepointBitmapBox(&font, c, scale, scale, &bx0, &by0, &bx1, &by1);
+                const int bw = bx1 - bx0, bh = by1 - by0;
+                if (bw > 0 && bh > 0) {
+                    std::vector<unsigned char> bmp(size_t(bw) * bh);
+                    stbtt_MakeCodepointBitmap(&font, bmp.data(), bw, bh, bw, scale, scale, c);
+                    const int left = int(std::lround(pen)) + bx0, top = int(std::lround(baseline)) + by0;
+                    for (int y = 0; y < bh; ++y)
+                        for (int x = 0; x < bw; ++x) {
+                            const int X = left + x, Y = top + y;
+                            if (X >= 0 && X < cw && Y >= 0 && Y < ch)
+                                mark[size_t(Y) * cw + X] = std::max(mark[size_t(Y) * cw + X], bmp[size_t(y) * bw + x] / 255.0f);
+                        }
+                }
+                pen += adv * scale;
+            }
+        }
+    }
+    // Letters a little bolder, like the game's (2 px wider each way).
+    if (icon.Symbol == ButtonIcon::Mark::None && !icon.Label.empty()) {
+        const std::vector<float> thin = mark;
+        for (int y = 0; y < ch; ++y)
+            for (int x = 0; x < cw; ++x) {
+                float v = 0;
+                for (int dy = -2; dy <= 2; ++dy)
+                    for (int dx = -2; dx <= 2; ++dx) {
+                        const int X = x + dx, Y = y + dy;
+                        if (X >= 0 && X < cw && Y >= 0 && Y < ch && dx * dx + dy * dy <= 5)
+                            v = std::max(v, thin[size_t(Y) * cw + X]);
+                    }
+                mark[size_t(y) * cw + x] = v;
+            }
+    }
+    for (int y = 0; y < ch; ++y)
+        for (int x = 0; x < cw; ++x) {
+            const float d = shape(x + 0.5f, y + 0.5f);
+            const float inside = std::clamp(0.5f - d, 0.0f, 1.0f);                 // the shape
+            const float middle = std::clamp(0.5f - (d + ring), 0.0f, 1.0f);       // inside the ring
+            const float outline = std::clamp(kOutline * 0.5f + 0.5f - d, 0.0f, 1.0f);  // just outside it
+            const float m = mark[size_t(y) * cw + x] * middle;
+            fill[size_t(y) * cw + x] = std::max(inside - middle, m);
+            edge[size_t(y) * cw + x] = std::max(outline, middle);
+        }
+}
+
 }  // namespace
 
 FontReplacement BuildFontReplacementFromBffnt(const std::vector<uint8_t>& f, const unsigned char* ttf,
-                                              std::string* report) {
+                                              std::string* report, const ButtonIcons& icons, bool keepPixels) {
     FontReplacement result;
     Tglp t;
     if (f.size() < 0x14 || std::memcmp(f.data(), "FFNT", 4) != 0 || !ParseTglp(f, &t)) {
@@ -222,6 +356,33 @@ FontReplacement BuildFontReplacementFromBffnt(const std::vector<uint8_t>& f, con
                     ++result.Drawn;
                 }
             }
+            if (!drawn && icons.Use && code >= 0xE000 && code <= 0xE005) {
+                int inkT = t.CellH, inkB = -1;
+                for (int y = 0; y < t.CellH; ++y)
+                    for (int x = 0; x < t.CellW; ++x)
+                        if (orig(x, y) >= 9) inkT = std::min(inkT, y), inkB = std::max(inkB, y);
+                DrawButtonIcon(icons.Icons[code - 0xE000], float(inkL * kScale), float(inkT * kScale),
+                               float((inkR + 1) * kScale), float((inkB + 1) * kScale), cw, ch, fill, edge);
+                drawn = true;
+                ++result.Drawn;
+            }
+            if (!drawn && keepPixels) {
+                // The game's letter exactly as it is, only larger (sampled
+                // as the GPU would sample the original): the text looks the
+                // same as without the replacement.
+                for (int y = 0; y < ch; ++y)
+                    for (int x = 0; x < cw; ++x) {
+                        const float fx = (x + 0.5f) / kScale - 0.5f, fy = (y + 0.5f) / kScale - 0.5f;
+                        const int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
+                        const float ax = fx - x0, ay = fy - y0;
+                        float v = 0;
+                        for (int k = 0; k < 4; ++k)
+                            v += ((k & 1) ? ax : 1 - ax) * ((k >> 1) ? ay : 1 - ay) * orig(x0 + (k & 1), y0 + (k >> 1));
+                        out[size_t(oy * kScale + y) * W + ox * kScale + x] = v;
+                    }
+                ++result.Kept;
+                continue;
+            }
             if (!drawn) {
                 // The game's own letter, enlarged with clean edges: its two
                 // levels (outline below 8, letter above) as separate masks.
@@ -272,7 +433,7 @@ FontReplacement BuildFontReplacementFromBffnt(const std::vector<uint8_t>& f, con
 }
 
 FontReplacement BuildFontReplacement(RomFsPatcher& romfs, const std::string& regionFolder, TextFont choice,
-                                     std::string* report) {
+                                     std::string* report, const ButtonIcons& icons) {
     const std::string path = regionFolder + "/RegionBoot.szs";
     const auto where = romfs.Find(path);
     if (!where) {
@@ -298,13 +459,17 @@ FontReplacement BuildFontReplacement(RomFsPatcher& romfs, const std::string& reg
         ParseTglp(a, &ta), ParseTglp(b, &tb);
         return size_t(ta.SheetSize) * ta.Sheets > size_t(tb.SheetSize) * tb.Sheets;
     });
-    const unsigned char* ttf = choice == TextFont::ReggaeOne ? kReggaeTtf : kRocknRollTtf;
-    const char* name = choice == TextFont::ReggaeOne ? "Reggae One" : "RocknRoll One";
+    const unsigned char* ttf = choice == TextFont::Game        ? nullptr
+                               : choice == TextFont::ReggaeOne ? kReggaeTtf
+                                                               : kRocknRollTtf;
+    const char* name = choice == TextFont::Game ? "the game's" : choice == TextFont::ReggaeOne ? "Reggae One" : "RocknRoll One";
     FontReplacement all;
     std::string part;
-    all = BuildFontReplacementFromBffnt(fonts[0], ttf, &part);
+    all = BuildFontReplacementFromBffnt(fonts[0], ttf, &part, icons, choice == TextFont::Game);
     *report = std::string("text font ") + name + ": " + part;
-    for (size_t i = 1; i < fonts.size(); ++i) {
+    // The Hylian script's font has no icons: with the game's letters it's
+    // left as it is.
+    for (size_t i = 1; i < fonts.size() && choice != TextFont::Game; ++i) {
         auto more = BuildFontReplacementFromBffnt(fonts[i], nullptr, &part);
         for (auto& sheet : more.Sheets) all.Sheets.push_back(std::move(sheet));
         all.Kept += more.Kept;

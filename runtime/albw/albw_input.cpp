@@ -1,6 +1,8 @@
 // See albw_input.h.
 #include "albw_input.h"
 
+#include <algorithm>
+
 namespace albw {
 
 namespace {
@@ -42,6 +44,7 @@ constexpr Info kInfo[kActionCount] = {
     {"fullscreen", "Fullscreen", ""},
     {"quick_save", "Quick save state", "Save state slot 1"},
     {"quick_load", "Quick load state", "Load state slot 1"},
+    {"walk", "Walk", "Hold to walk instead of run (the speed is set below)"},
 };
 
 Binding K(std::initializer_list<int> keys, std::initializer_list<const char*> pad = {}) {
@@ -51,16 +54,20 @@ Binding K(std::initializer_list<int> keys, std::initializer_list<const char*> pa
     return b;
 }
 
+int gTriggerPoint = 16000;
+
 bool PadHeld(SDL_GameController* pad, const std::string& name) {
     if (!pad) return false;
     const auto axis = SDL_GameControllerGetAxisFromString(name.c_str());
     if (axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)
-        return SDL_GameControllerGetAxis(pad, axis) > 16000;
+        return SDL_GameControllerGetAxis(pad, axis) > gTriggerPoint;
     const auto button = SDL_GameControllerGetButtonFromString(name.c_str());
     return button != SDL_CONTROLLER_BUTTON_INVALID && SDL_GameControllerGetButton(pad, button);
 }
 
 }  // namespace
+
+void SetTriggerPoint(int percent) { gTriggerPoint = 32767 * std::clamp(percent, 10, 90) / 100; }
 
 const char* ActionId(Action a) { return kInfo[int(a)].Id; }
 const char* ActionLabel(Action a) { return kInfo[int(a)].Label; }
@@ -104,6 +111,7 @@ InputBindings DefaultBindings() {
     set(Action::Fullscreen, K({SDL_SCANCODE_F11}));
     set(Action::QuickSave, K({SDL_SCANCODE_F5}));
     set(Action::QuickLoad, K({SDL_SCANCODE_F8}));
+    set(Action::Walk, K({SDL_SCANCODE_LSHIFT}));
     return b;
 }
 

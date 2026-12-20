@@ -1,0 +1,280 @@
+// See albw_dungeon_map.h.
+#include "albw_dungeon_map.h"
+
+#include "albw_bflim.h"
+#include "albw_byaml.h"
+#include "albw_region.h"
+#include "albw_romfs_patch.h"
+#include "albw_ui_atlas.h"
+
+#include "oot3d_native_a32_memory.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+
+namespace albw {
+
+namespace {
+
+// The dungeons in the game's course order (World/Byaml/Mapdata.byaml:
+// courses 9..21), as their files are named.
+constexpr const char* kDungeons[] = {
+    "DungeonEast",  "DungeonWind",   "DungeonHera",   "DungeonCastle", "DungeonDark", "DungeonWater", "DungeonDokuro",
+    "DungeonHagure", "DungeonIce",   "DungeonSand",   "DungeonKame",   "DungeonGanon", "DungeonBoss",
+};
+constexpr int kFirstDungeonCourse = 9;
+
+// How far a world unit reaches on the picture, besides MapIcon's scale:
+// the touch screen shows the 256-texel picture 240 pixels wide (0.9375 a
+// texel) around its centre and puts a place (x * scale + offset) * 0.55
+// pixels from the centre, which is 150/256 of a texel (measured on the Dark
+// Palace's stairs and compass marks).
+constexpr float kSpread = 150.0f / 256.0f;
+
+// The map manager (RegionInfo::MapManager points at it) and what its
+// dungeon table holds (MapMgr + 0x40, as the touch-screen map reads it in
+// the game's code):
+constexpr uint32_t kManagerRooms = 0x40;
+constexpr uint32_t kRoomCount = 0x114, kRoomList = 0x118, kRoomSeen = 0x15C;  // u32, -> {s16 floor, s16 room}, bits
+// The room Link is in: MapMgr + 0x38 -> a table; its s16 at +0x15B40 picks
+// a 0x50C-byte record at +0x183C whose +0x46 is the floor (s8).
+constexpr uint32_t kManagerStage = 0x38, kStageIndex = 0x15B40, kStageRecords = 0x183C, kStageRecordSize = 0x50C,
+                   kStageFloor = 0x46;
+constexpr int kStageRecordCount = (kStageIndex - kStageRecords) / kStageRecordSize;  // 64
+// The scene info (RegionInfo::SceneInfo): the course (u8 +0x18) and a flag
+// that hides the map's rooms (u8 +0x61, the game shows none then).
+constexpr uint32_t kSceneCourse = 0x18, kSceneNoRooms = 0x61;
+
+bool InLinearHeap(uint32_t address) { return address >= 0x14000000U && address < 0x18000000U; }
+
+// "G01" -> 1, "B02" -> -2, "G03_R04" -> floor 3, room 4; false if not one.
+bool ParseName(const std::string& name, int* floor, int* room) {
+    auto digits = [&](size_t at) {
+        return at + 2 <= name.size() && name[at] >= '0' && name[at] <= '9' && name[at + 1] >= '0' &&
+               name[at + 1] <= '9';
+    };
+    if (name.size() < 3 || (name[0] != 'G' && name[0] != 'B') || !digits(1)) return false;
+    *floor = (name[1] - '0') * 10 + (name[2] - '0');
+    if (name[0] == 'B') *floor = -*floor;
+    *room = -1;
+    if (name.size() == 3) return *floor != 0;
+    if (name.size() == 7 && name[3] == '_' && name[4] == 'R' && digits(5)) {
+        *room = (name[5] - '0') * 10 + (name[6] - '0');
+        return *floor != 0;
+    }
+    return false;
+}
+
+// The part of a picture that isn't transparent, with a texel to spare
+// (filtering); false if it's all transparent.
+bool OpaqueBox(const Image& im, int* x0, int* y0, int* x1, int* y1) {
+    *x0 = im.Width, *y0 = im.Height, *x1 = -1, *y1 = -1;
+    for (int y = 0; y < im.Height; ++y)
+        for (int x = 0; x < im.Width; ++x)
+            if (im.At(x, y) >> 24) {
+                *x0 = std::min(*x0, x), *y0 = std::min(*y0, y);
+                *x1 = std::max(*x1, x), *y1 = std::max(*y1, y);
+            }
+    if (*x1 < 0) return false;
+    *x0 = std::max(0, *x0 - 1), *y0 = std::max(0, *y0 - 1);
+    *x1 = std::min(im.Width - 1, *x1 + 1), *y1 = std::min(im.Height - 1, *y1 + 1);
+    return true;
+}
+
+// The pictures are stored a quarter turn clockwise from how the touch
+// screen shows them (compared on the Dark Palace's floors): turned back.
+Image TurnBack(const Image& im) {
+    Image out;
+    out.Width = im.Height, out.Height = im.Width;
+    out.Rgba.resize(im.Rgba.size());
+    for (int y = 0; y < out.Height; ++y)
+        for (int x = 0; x < out.Width; ++x) out.Rgba[size_t(y) * out.Width + x] = im.At(im.Width - 1 - y, x);
+    return out;
+}
+
+Image Crop(const Image& im, int x, int y, int w, int h) {
+    Image out;
+    out.Width = w, out.Height = h;
+    out.Rgba.resize(size_t(w) * h);
+    for (int r = 0; r < h; ++r)
+        std::copy_n(im.Rgba.begin() + (size_t(y + r) * im.Width + x), w, out.Rgba.begin() + size_t(r) * w);
+    return out;
+}
+
+}  // namespace
+
+const DungeonPiece* DungeonMapArt::FloorPiece(int floor) const {
+    for (const auto& f : Floors)
+        if (f.Floor == floor) return &f;
+    return nullptr;
+}
+
+int DungeonMapArt::EntranceFloor() const {
+    for (const auto& i : Icons)
+        if (i.Kind == DungeonIcon::What::Entrance) return i.Floor;
+    int best = Floors.empty() ? 1 : Floors.front().Floor;
+    for (const auto& f : Floors)
+        if (f.Floor == 1 || (best != 1 && std::abs(f.Floor) < std::abs(best))) best = f.Floor;
+    return best;
+}
+
+std::array<float, 2> DungeonMapArt::TexelOf(float x, float z, float shiftX, float shiftY) const {
+    return {Size / 2.0f + (x * Scale + OffsetX + shiftX) * kSpread,
+            Size / 2.0f + (z * Scale + OffsetY + shiftY) * kSpread};
+}
+
+std::string DungeonMaps::Load(RomFsPatcher& romfs, UiArtList& list) {
+    mMaps.clear();
+    // Each dungeon's place on its pictures.
+    ByamlNode icons;
+    if (const auto where = romfs.Find("World/Byaml/MapIcon.byaml")) {
+        const std::vector<uint8_t> bytes = romfs.Read(where->first, where->second);
+        icons = ParseByaml(bytes.data(), bytes.size());
+    }
+    std::string missing;
+    size_t pixels = 0;
+    for (int i = 0; i < int(std::size(kDungeons)); ++i) {
+        DungeonMapArt map;
+        map.Name = kDungeons[i];
+        map.Course = kFirstDungeonCourse + i;
+        bool placed = false;
+        for (size_t k = 0; k < icons.Size(); ++k) {
+            const ByamlNode& e = icons[k];
+            if (e["Name"].Text != map.Name || e["Param"].Size() < 3) continue;
+            map.Scale = e["Param"][0].Number(1), map.OffsetX = e["Param"][1].Number(), map.OffsetY = e["Param"][2].Number();
+            placed = true;
+        }
+        const auto where = romfs.Find("World/Layout/MapTexture/Lyt_" + map.Name + ".bch");
+        if (!where || !placed) {
+            missing += (missing.empty() ? "" : ", ") + map.Name;
+            continue;
+        }
+        const std::vector<uint8_t> bytes = romfs.Read(where->first, where->second);
+        std::vector<Image> roomPictures;
+        for (const BchTexture& t : DecodeBchTextures(bytes.data(), bytes.size())) {
+            int floor = 0, room = -1, x0, y0, x1, y1;
+            if (t.Picture.Empty() || t.Picture.Width != t.Picture.Height || !ParseName(t.Name, &floor, &room))
+                continue;
+            if ((!map.Floors.empty() || !map.Rooms.empty()) && t.Picture.Width != map.Size) continue;
+            const auto& same = room < 0 ? map.Floors : map.Rooms;
+            if (std::any_of(same.begin(), same.end(),
+                            [&](const DungeonPiece& p) { return p.Floor == floor && p.Room == room; }))
+                continue;  // a second picture under the same name
+            const Image picture = TurnBack(t.Picture);
+            if (!OpaqueBox(picture, &x0, &y0, &x1, &y1)) continue;
+            map.Size = picture.Width;
+            DungeonPiece piece;
+            piece.Floor = floor, piece.Room = room;
+            piece.Key = "DMap:" + std::to_string(map.Course) + ":" + std::to_string(floor) +
+                        (room >= 0 ? ":" + std::to_string(room) : "");
+            piece.X = x0, piece.Y = y0, piece.W = x1 - x0 + 1, piece.H = y1 - y0 + 1;
+            list.Drawn.emplace_back(piece.Key, Crop(picture, piece.X, piece.Y, piece.W, piece.H));
+            pixels += size_t(piece.W) * piece.H;
+            if (room >= 0) roomPictures.push_back(list.Drawn.back().second);
+            (room < 0 ? map.Floors : map.Rooms).push_back(std::move(piece));
+        }
+        if (map.Floors.empty()) {
+            missing += (missing.empty() ? "" : ", ") + map.Name;
+            continue;
+        }
+        // The stairs and the entrance (the course's icons 4, 5 and 7: their
+        // ARG's first two numbers are the kind and the floor).
+        if (const auto course = romfs.Find("World/Byaml/" + map.Name + "_course.byaml")) {
+            const std::vector<uint8_t> cb = romfs.Read(course->first, course->second);
+            const ByamlNode root = ParseByaml(cb.data(), cb.size());
+            const ByamlNode& icn = root["ICN"];
+            for (size_t k = 0; k < icn.Size(); ++k) {
+                const ByamlNode& e = icn[k];
+                const int kind = int(e["ARG"][0].Number(-1)), floor = int(e["ARG"][1].Number());
+                DungeonIcon icon;
+                if (kind == 4) icon.Kind = DungeonIcon::What::StairUp;
+                else if (kind == 5) icon.Kind = DungeonIcon::What::StairDown;
+                else if (kind == 7) icon.Kind = DungeonIcon::What::Entrance;
+                else continue;
+                if (!map.FloorPiece(floor) || e["POS"].Size() < 3) continue;
+                icon.Floor = floor;
+                icon.X = e["POS"][0].Number(), icon.Z = e["POS"][2].Number();
+                icon.ShiftX = e["SCR"][0].Number(), icon.ShiftY = e["SCR"][1].Number();
+                const auto [tx, ty] = map.TexelOf(icon.X, icon.Z, icon.ShiftX, icon.ShiftY);
+                // The room it belongs to: the nearest outline on its floor
+                // within 10 texels (the marks sit on walls and doorways,
+                // just outside the rooms' outlines).
+                int best = -1, bestDistance = 10 * 10 + 1;
+                for (size_t r = 0; r < map.Rooms.size(); ++r) {
+                    const DungeonPiece& room = map.Rooms[r];
+                    if (room.Floor != floor) continue;
+                    for (int dy = -10; dy <= 10; ++dy)
+                        for (int dx = -10; dx <= 10; ++dx) {
+                            const int d = dx * dx + dy * dy, x = int(tx) + dx - room.X, y = int(ty) + dy - room.Y;
+                            if (d < bestDistance && x >= 0 && y >= 0 && x < room.W && y < room.H &&
+                                (roomPictures[r].At(x, y) >> 24) >= 0x80)
+                                bestDistance = d, best = room.Room;
+                        }
+                }
+                if (best >= 0) icon.Rooms.push_back(best);
+                map.Icons.push_back(std::move(icon));
+            }
+        }
+        if (std::getenv("ALBW_DUNGEON_INFO"))
+            for (const auto& f : map.Floors)
+                std::fprintf(stderr, "[albw] %s floor %d at %d,%d %dx%d\n", map.Name.c_str(), f.Floor, f.X, f.Y, f.W,
+                             f.H);
+        std::sort(map.Floors.begin(), map.Floors.end(),
+                  [](const DungeonPiece& a, const DungeonPiece& b) { return a.Floor > b.Floor; });
+        mMaps.push_back(std::move(map));
+    }
+    std::string report = "dungeon maps: " + std::to_string(mMaps.size()) + " of " +
+                         std::to_string(std::size(kDungeons)) + " (" + std::to_string(pixels / 1024) + "k pixels)";
+    if (!missing.empty()) report += ", missing " + missing;
+    return report;
+}
+
+const DungeonMapArt* DungeonMaps::ForCourse(int course) const {
+    for (const auto& m : mMaps)
+        if (m.Course == course) return &m;
+    return nullptr;
+}
+
+bool DungeonState::RoomShown(int floor, int room) const {
+    for (size_t i = 0; i < Rooms.size(); ++i)
+        if (Rooms[i][0] == floor && Rooms[i][1] == room) return Seen[i];
+    return false;
+}
+
+DungeonState ReadDungeonState(Oot3dNativeGame::NativeA32Memory& memory, bool withRooms) {
+    DungeonState s;
+    const RegionInfo& region = ActiveRegion();
+    uint32_t info = 0, manager = 0, rooms = 0, count = 0, list = 0;
+    uint8_t course = 0, noRooms = 0;
+    if (!region.SceneInfo || !region.MapManager || !memory.Read32(region.SceneInfo, &info) || !InLinearHeap(info) ||
+        !memory.Read8(info + kSceneCourse, &course) || !memory.Read8(info + kSceneNoRooms, &noRooms))
+        return s;
+    if (course < kFirstDungeonCourse || course >= kFirstDungeonCourse + int(std::size(kDungeons))) return s;
+    if (!memory.Read32(region.MapManager, &manager) || !InLinearHeap(manager) ||
+        !memory.Read32(manager + kManagerRooms, &rooms) || !InLinearHeap(rooms) ||
+        !memory.Read32(rooms + kRoomCount, &count) || !memory.Read32(rooms + kRoomList, &list) || count > 256 ||
+        (count && !InLinearHeap(list)))
+        return s;
+    s.Course = course;
+    for (uint32_t i = 0; withRooms && i < count; ++i) {
+        uint16_t floor = 0, room = 0;
+        uint32_t bits = 0;
+        if (!memory.Read16(list + 4 * i, &floor) || !memory.Read16(list + 4 * i + 2, &room) ||
+            !memory.Read32(rooms + kRoomSeen + 4 * (i / 32), &bits))
+            return {};
+        s.Rooms.push_back({int(int16_t(floor)), int(int16_t(room))});
+        s.Seen.push_back(noRooms == 0 && (bits >> (i % 32) & 1) != 0);
+    }
+    // Link's floor.
+    uint32_t stages = 0;
+    uint16_t index = 0, floor = 0;
+    if (memory.Read32(manager + kManagerStage, &stages) && InLinearHeap(stages) &&
+        memory.Read16(stages + kStageIndex, &index) && int16_t(index) >= 0 && int16_t(index) < kStageRecordCount &&
+        memory.Read16(stages + kStageRecords + uint32_t(int16_t(index)) * kStageRecordSize + kStageFloor, &floor))
+        s.LinkFloor = int(int8_t(floor & 0xFF));
+    s.Valid = true;
+    return s;
+}
+
+}  // namespace albw

@@ -292,6 +292,23 @@ int WorldOf(int course) {
 // castles in the middle.
 float MapPixel(float world) { return kMapPixels / 2 + 2 * world; }
 
+// A dungeon's floors as the game names them on its buttons: 1F, 2F, B1.
+std::string FloorName(int floor) { return floor < 0 ? "B" + std::to_string(-floor) : std::to_string(floor) + "F"; }
+
+// The floor Link is on, as an index into the dungeon's floors (top first);
+// the entrance's floor if it isn't known.
+int LinkFloorIndex(const DungeonMapArt& art, const DungeonState& state) {
+    for (int want : {state.LinkFloor, art.EntranceFloor()})
+        for (size_t i = 0; i < art.Floors.size(); ++i)
+            if (want != 0 && art.Floors[i].Floor == want) return int(i);
+    return 0;
+}
+
+// The colour the touch screen covers the rooms Link hasn't seen with
+// (Gm_MainSystemDungeonMapB's P_DungeonMapMask_00 material), 0xAABBGGRR.
+constexpr uint32_t kUnseenRoom = 0xFF504132;
+constexpr double kFloorFade = 0.2;
+
 // ---- Saves ----------------------------------------------------------------
 
 constexpr int kSaveSlots = 3, kSaveElements = 5;  // the slots, then Settings and Quit to title
@@ -415,10 +432,32 @@ void PauseMenu::SetPage(PausePage page, const PlayerState& player) {
     mConfirm = {};
     if (page == PausePage::Save) RefreshSlots();
     if (page == PausePage::Map) {
-        const int world = WorldOf(player.Course);
-        if (world >= 0) mMapWorld = world;
-        CenterMapOnLink(player);
+        if (const DungeonMapArt* art = Dungeon()) {
+            mMapWorld = 2;
+            mFloor = mFloorFrom = LinkFloorIndex(*art, mDungeon);
+            mFloorTime = -10;
+        } else {
+            const int world = WorldOf(player.Course);
+            if (world >= 0) mMapWorld = world;
+            CenterMapOnLink(player);
+        }
     }
+}
+
+const DungeonMapArt* PauseMenu::Dungeon() const {
+    if (!mDungeonMaps || !mDungeon.Valid) return nullptr;
+    const DungeonMapArt* art = mDungeonMaps->ForCourse(mDungeon.Course);
+    return art && !art->Floors.empty() ? art : nullptr;
+}
+
+void PauseMenu::ShowFloor(int index) {
+    const DungeonMapArt* art = Dungeon();
+    if (!art) return;
+    index = std::clamp(index, 0, int(art->Floors.size()) - 1);
+    if (index == mFloor) return;
+    mFloorFrom = mFloor;
+    mFloor = index;
+    mFloorTime = mNow;
 }
 
 void PauseMenu::CenterMapOnLink(const PlayerState& player) {
@@ -554,6 +593,8 @@ bool PauseMenu::Update(const ActionSet& pressed, ActionSet& held, float stickX, 
         RefreshSlots();
         const PlayerState fresh = ReadPlayer(memory);
         if (fresh.Valid) player = fresh;
+        mDungeon = ReadDungeonState(memory);
+        if (mMapWorld == 2 && !Dungeon()) mMapWorld = std::max(0, WorldOf(player.Course));
     }
     // Leaving the field (a load, a cutscene) closes it.
     if (!enabled) {
@@ -619,6 +660,12 @@ bool PauseMenu::Update(const ActionSet& pressed, ActionSet& held, float stickX, 
             mConfirm.Yes = hover->Value != 0;
             clickA = true;
             break;
+        case 5:
+            if (mPage == PausePage::Map && mMapWorld == 2 && hover->Value != mFloor) {
+                ShowFloor(hover->Value);
+                Play(MenuSound::Cursor);
+            }
+            break;
         default: break;
         }
     } else if (hover && pointer.Moved && hover->Kind == 2 && mConfirm.Kind == Confirm::What::None) {
@@ -651,9 +698,26 @@ bool PauseMenu::Update(const ActionSet& pressed, ActionSet& held, float stickX, 
         SetPage(PausePage((int(mPage) + kPausePageCount - 1) % kPausePageCount), player);
     } else if (act(Action::R)) {
         SetPage(PausePage((int(mPage) + 1) % kPausePageCount), player);
+    } else if (mPage == PausePage::Map && mMapWorld == 2 && Dungeon()) {
+        // A dungeon: up and down go through its floors; Y shows the world
+        // outside, A Link's floor.
+        const int floors = int(Dungeon()->Floors.size());
+        const bool up = move == 0 || act(Action::DUp), down = move == 1 || act(Action::DDown);
+        if ((up && mFloor > 0) || (down && mFloor + 1 < floors)) {
+            ShowFloor(mFloor + (up ? -1 : 1));
+            Play(MenuSound::Cursor);
+        }
+        if (act(Action::Y)) {
+            mMapWorld = std::max(0, WorldOf(mDungeon.Course));
+            CenterMapOnLink(player);
+            Play(MenuSound::WorldChange);
+        } else if (act(Action::A)) {
+            Play(MenuSound::Decide);
+            ShowFloor(LinkFloorIndex(*Dungeon(), mDungeon));
+        }
     } else if (mPage == PausePage::Map) {
         if (act(Action::Y)) {
-            mMapWorld ^= 1;
+            mMapWorld = mMapWorld == 0 ? 1 : 0;
             CenterMapOnLink(player);
             Play(MenuSound::WorldChange);
         }
@@ -667,9 +731,16 @@ bool PauseMenu::Update(const ActionSet& pressed, ActionSet& held, float stickX, 
         if (mMapZoomTarget < zoomBefore) Play(MenuSound::ZoomOut);
         if (act(Action::A)) {
             Play(MenuSound::Decide);
-            const int world = WorldOf(player.Course);
-            if (world >= 0) mMapWorld = world;
-            CenterMapOnLink(player);
+            if (const DungeonMapArt* art = Dungeon()) {
+                // Back to the dungeon, on Link's floor.
+                mMapWorld = 2;
+                mFloor = mFloorFrom = LinkFloorIndex(*art, mDungeon);
+                mFloorTime = -10;
+            } else {
+                const int world = WorldOf(player.Course);
+                if (world >= 0) mMapWorld = world;
+                CenterMapOnLink(player);
+            }
         }
         // Pan with the stick or the pad (map pixels a second, at this zoom).
         float px = std::fabs(sx) > 0.2f ? sx : 0, py = std::fabs(sy) > 0.2f ? sy : 0;
@@ -836,8 +907,13 @@ void PauseMenu::DrawPrompts(UiPainter& p) const {
         switch (mPage) {
         case PausePage::Items: prompts.push_back({{Action::X, Action::Y}, "Equip"}); break;
         case PausePage::Map:
-            prompts.push_back({{Action::Y}, mMapWorld == 0 ? "Lorule" : "Hyrule"});
-            prompts.push_back({{Action::X}, "Zoom"});
+            if (mMapWorld == 2 && Dungeon()) {
+                if (Dungeon()->Floors.size() > 1) prompts.push_back({{Action::DUp, Action::DDown}, "Floor"});
+                prompts.push_back({{Action::Y}, WorldOf(mDungeon.Course) == 1 ? "Lorule" : "Hyrule"});
+            } else {
+                prompts.push_back({{Action::Y}, mMapWorld == 0 ? "Lorule" : "Hyrule"});
+                prompts.push_back({{Action::X}, "Zoom"});
+            }
             prompts.push_back({{Action::A}, "Find Link"});
             break;
         case PausePage::Save: {
@@ -1014,6 +1090,10 @@ void PauseMenu::DrawCollection(UiPainter& p, const PlayerState& player) const {
 }
 
 void PauseMenu::DrawMap(UiPainter& p, const PlayerState& player) const {
+    if (mMapWorld == 2 && Dungeon()) {
+        DrawDungeon(p, player);
+        return;
+    }
     const View& v = mView;
     const Box& pb = kMapPanel;
     Window(p, v.X(pb.X), v.Y(pb.Y), v.S(pb.W), v.S(pb.H), v.U, kPanel);
@@ -1053,8 +1133,8 @@ void PauseMenu::DrawMap(UiPainter& p, const PlayerState& player) const {
         y += 40;
         y += p.Text("title", place, v.X(sx), v.Y(y), v.S(40), kCream, UiPainter::Align::Left, v.S(880)) / v.U + 20;
     }
-    if (!here && WorldOf(player.Course) == mMapWorld && player.Course != linkCourse) {
-        y += p.Text("body", "Maps of dungeons, houses and caves are still to come.", v.X(sx), v.Y(y), v.S(30), kDim,
+    if (!here && WorldOf(player.Course) == mMapWorld && player.Course != linkCourse && !Dungeon()) {
+        y += p.Text("body", "Maps of houses and caves are still to come.", v.X(sx), v.Y(y), v.S(30), kDim,
                     UiPainter::Align::Left, v.S(440)) /
                  v.U +
              20;
@@ -1068,6 +1148,113 @@ void PauseMenu::DrawMap(UiPainter& p, const PlayerState& player) const {
     }
     const int zoomPercent = int(std::lround(mMapZoomTarget * 100));
     p.Text("text", "Zoom " + std::to_string(zoomPercent) + "%", v.X(sx), v.Y(820), v.S(30), kDim);
+}
+
+void PauseMenu::DrawDungeon(UiPainter& p, const PlayerState& player) const {
+    const View& v = mView;
+    const DungeonMapArt& art = *Dungeon();
+    Window(p, v.X(kMapPanel.X), v.Y(kMapPanel.Y), v.S(kMapPanel.W), v.S(kMapPanel.H), v.U, kPanel);
+    // The touch screen's panel as the game draws it, larger: the recessed
+    // part of its stone base (DungeonMapBase_00, texels 70..251 x 79..251),
+    // and the map on it as the game places it (Gm_MainSystemDungeonMapB:
+    // the picture's centre on the base's texel 160, 160, 0.9375 of a base
+    // texel a map texel).
+    constexpr float kBaseX0 = 70, kBaseY0 = 79, kBaseX1 = 251, kBaseY1 = 251, kBaseCentre = 160, kMapOnBase = 0.9375f;
+    const float bs = kMapView.H / (kBaseY1 - kBaseY0);  // design units a base texel
+    const Box view{kMapView.X, kMapView.Y, (kBaseX1 - kBaseX0) * bs, kMapView.H};
+    p.Rect(v.X(view.X), v.Y(view.Y), v.S(view.W), v.S(view.H), 0xFF06101A, v.S(10));
+    p.SpritePart("DungeonMapBase_00", kBaseX0 / 256, kBaseY0 / 256, kBaseX1 / 256, kBaseY1 / 256, v.X(view.X),
+                 v.Y(view.Y), v.S(view.W), v.S(view.H));
+    const float scale = bs * kMapOnBase;  // design units a map texel
+    const float left = view.X + (kBaseCentre - kBaseX0) * bs - art.Size / 2.0f * scale;
+    const float top = view.Y + (kBaseCentre - kBaseY0) * bs - art.Size / 2.0f * scale;
+    // A floor: its picture, the rooms not seen covered as the game covers
+    // them, the stairs and entrance, and Link where he is.  Every piece is
+    // placed from one origin snapped to the pixel, so the covers meet the
+    // floor's own edges exactly.
+    auto drawFloor = [&](int index, float rise) {
+        if (index < 0 || index >= int(art.Floors.size())) return;
+        const DungeonPiece& f = art.Floors[size_t(index)];
+        const float ox = std::round(v.X(left)), oy = std::round(v.Y(top + rise * view.H * 0.03f));
+        auto at = [&](const DungeonPiece& piece, uint32_t tint) {
+            const float x0 = ox + std::round(v.S(piece.X * scale)), x1 = ox + std::round(v.S((piece.X + piece.W) * scale));
+            const float y0 = oy + std::round(v.S(piece.Y * scale)), y1 = oy + std::round(v.S((piece.Y + piece.H) * scale));
+            p.Sprite(piece.Key, x0, y0, x1 - x0, y1 - y0, tint);
+        };
+        at(f, 0xFFFFFFFF);
+        for (const auto& r : art.Rooms)
+            if (r.Floor == f.Floor && !mDungeon.RoomShown(r.Floor, r.Room)) at(r, kUnseenRoom);
+        const float mark = std::clamp(17 * scale, 30.0f, 60.0f);
+        for (const auto& icon : art.Icons) {
+            if (icon.Floor != f.Floor) continue;
+            bool shown = true;
+            for (int room : icon.Rooms) shown = shown && mDungeon.RoomShown(icon.Floor, room);
+            if (!shown) continue;
+            const auto [tx, tz] = art.TexelOf(icon.X, icon.Z, icon.ShiftX, icon.ShiftY);
+            const char* key = icon.Kind == DungeonIcon::What::StairUp     ? "MapIconStairUp"
+                              : icon.Kind == DungeonIcon::What::StairDown ? "MapIconStairDown"
+                                                                          : "MapIconEntrance";
+            p.Sprite(key, ox + v.S(tx * scale - mark / 2), oy + v.S(tz * scale - mark / 2), v.S(mark), v.S(mark));
+        }
+        if (player.PositionValid && f.Floor == mDungeon.LinkFloor) {
+            const auto [tx, tz] = art.TexelOf(player.PosX, player.PosZ);
+            const float lx = ox + v.S(tx * scale), ly = oy + v.S(tz * scale);
+            const int tunic = player.Level(Gear::Tunic);
+            const char* icon = tunic == 3 ? "MapIcon16LinkB" : tunic == 4 ? "MapIcon16LinkR" : "MapIcon16LinkG";
+            const float pulse = 1 + 0.08f * std::sin(float(mNow) * 6);
+            const float sz = v.S(std::clamp(20 * scale, 44.0f, 76.0f) * pulse);
+            p.Rect(lx - sz * 0.6f, ly - sz * 0.6f, sz * 1.2f, sz * 1.2f, 0x9A000000, sz * 0.6f);
+            p.Sprite(icon, lx - sz / 2, ly - sz / 2, sz, sz);
+        }
+    };
+    // Changing floors fades through the stone: the old floor goes under
+    // the base, then the new one comes out of it (no room shows through its
+    // cover on the way).
+    const float t = mFloorTime < 0 ? 1.0f : float(std::clamp((mNow - mFloorTime) / kFloorFade, 0.0, 1.0));
+    const float dir = mFloor > mFloorFrom ? 1.0f : -1.0f;  // a lower floor comes up from below
+    const bool first = t < 0.5f;
+    drawFloor(first ? mFloorFrom : mFloor, first ? -dir * t : dir * (1 - t));
+    const float veil = first ? 2 * t : 2 * (1 - t);
+    if (veil > 0.001f)
+        p.SpritePart("DungeonMapBase_00", kBaseX0 / 256, kBaseY0 / 256, kBaseX1 / 256, kBaseY1 / 256, v.X(view.X),
+                     v.Y(view.Y), v.S(view.W), v.S(view.H), 0xFFFFFFFF, EaseOut(veil));
+
+    // The side: the dungeon, its floors (Link's marked; two columns for a
+    // tall tower), the keys Link holds here.
+    const float sx = 880;
+    float y = 195;
+    const std::string name = CourseName(mDungeon.Course);
+    y += p.Text("title", name.empty() ? "Dungeon" : name, v.X(sx), v.Y(y), v.S(56), kGold, UiPainter::Align::Left,
+                v.S(880)) /
+             v.U +
+         24;
+    const int tunic = player.Level(Gear::Tunic);
+    const char* head = tunic == 3 ? "MapIcon16LinkB" : tunic == 4 ? "MapIcon16LinkR" : "MapIcon16LinkG";
+    const bool keys = player.SmallKeys > 0 || player.BossKey;
+    const int count = int(art.Floors.size()), columns = count > 8 ? 2 : 1, rows = (count + columns - 1) / columns;
+    const float listBottom = kMapPanel.Y + kMapPanel.H - 40 - (keys ? 70 : 0);
+    const float rowH = std::min(84.0f, (listBottom - y) / float(std::max(1, rows)));
+    const float pillW = columns > 1 ? 180 : 220;
+    for (int i = 0; i < count; ++i) {
+        const DungeonPiece& f = art.Floors[size_t(i)];
+        const bool shown = i == mFloor;
+        const float h = rowH - std::min(12.0f, rowH * 0.15f);
+        const float px = sx + float(i / rows) * (pillW + 70), py = y + float(i % rows) * rowH;
+        p.Rect(v.X(px), v.Y(py), v.S(pillW), v.S(h), shown ? kGold : 0xFF1E1308, v.S(std::min(14.0f, h / 2)));
+        p.Text("title", FloorName(f.Floor), v.X(px + pillW / 2), v.Y(py + h / 2 - h * 0.32f), v.S(h * 0.62f),
+               shown ? kInk : kCream, UiPainter::Align::Center);
+        const float hs = std::min(44.0f, h + 4);
+        if (f.Floor == mDungeon.LinkFloor)
+            p.SpriteFit(head, v.X(px + pillW + 12), v.Y(py + (h - hs) / 2), v.S(hs), v.S(hs));
+        mHits.push_back({{px, py, pillW, h}, 5, i});
+    }
+    y += float(rows) * rowH + 14;
+    if (player.SmallKeys > 0) {
+        p.SpriteFit("KeySmall_00", v.X(sx), v.Y(y), v.S(48), v.S(48));
+        p.Text("title", "\xC3\x97" + std::to_string(player.SmallKeys), v.X(sx + 56), v.Y(y + 2), v.S(40), kCream);
+    }
+    if (player.BossKey)
+        p.SpriteFit("KeyBoss_00", v.X(sx + (player.SmallKeys > 0 ? 150 : 0)), v.Y(y), v.S(48), v.S(48));
 }
 
 void PauseMenu::DrawSaves(UiPainter& p) const {

@@ -73,7 +73,18 @@ std::string CantWrite(const std::filesystem::path& path, const std::error_code& 
 
 }  // namespace
 
-std::string CheckGameData(const std::filesystem::path& dataDir, std::string* dumpPath) {
+std::string TemplateHash(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    uint64_t h = 1469598103934665603ULL;  // FNV-1a: only "is it the same file"
+    for (unsigned char c : text) h = (h ^ c) * 1099511628211ULL;
+    char out[17];
+    std::snprintf(out, sizeof out, "%016llx", static_cast<unsigned long long>(h));
+    return out;
+}
+
+std::string CheckGameData(const std::filesystem::path& dataDir, std::string* dumpPath,
+                          const std::filesystem::path& templateDir) {
     namespace fs = std::filesystem;
     std::ifstream in(dataDir / "process_manifest.json");
     if (!in) return "no game data yet";
@@ -88,12 +99,25 @@ std::string CheckGameData(const std::filesystem::path& dataDir, std::string* dum
     const auto dumpSize = fs::file_size(Utf8Path(dump), ec);
     if (ec) return "the dump isn't at " + dump + " any more";
     if (dumpSize != source.value("romfs_image_file_size", uint64_t(0))) return "the dump at " + dump + " has changed";
+    // Made from the template this version ships (a new version may change it).
+    if (!templateDir.empty()) {
+        const std::string name = source.value("template_file", std::string());
+        if (name.empty()) return "the game data is from an older version";
+        if (TemplateHash(templateDir / name) != source.value("template_hash", std::string()))
+            return "the game data is from another version";
+    }
     return {};
 }
 
 std::string PrepareGameData(const std::filesystem::path& rom, const std::filesystem::path& templateDir,
-                            const std::filesystem::path& dataDir) {
+                            const std::filesystem::path& dataDir, bool* dumpProblem) {
     namespace fs = std::filesystem;
+    // Until said otherwise, a failure is about the dump the player gave.
+    if (dumpProblem) *dumpProblem = true;
+    auto notDump = [&](std::string message) {
+        if (dumpProblem) *dumpProblem = false;
+        return message;
+    };
     std::ifstream f(rom, std::ios::binary);
     if (!f) return "can't open " + rom.string();
     // A cartridge dump (.3ds/.cci: NCSD) or an installable title (.cia) holding
@@ -160,7 +184,7 @@ std::string PrepareGameData(const std::filesystem::path& rom, const std::filesys
     {
         std::error_code ec;
         fs::create_directories(dataDir, ec);
-        if (ec || !fs::is_directory(dataDir)) return CantWrite(dataDir, ec);
+        if (ec || !fs::is_directory(dataDir)) return notDump(CantWrite(dataDir, ec));
     }
     bool haveCode = false;
     for (int i = 0; i < 10; i++) {
@@ -179,7 +203,7 @@ std::string PrepareGameData(const std::filesystem::path& rom, const std::filesys
             }
             std::ofstream out(dataDir / "code.bin", std::ios::binary);
             out.write(reinterpret_cast<const char*>(code.data()), static_cast<std::streamsize>(code.size()));
-            if (!out) return CantWrite(dataDir / "code.bin", {});
+            if (!out) return notDump(CantWrite(dataDir / "code.bin", {}));
             haveCode = true;
         } else if (std::strcmp(name, "icon") == 0) {
             std::ofstream(dataDir / "exefs_icon", std::ios::binary)
@@ -199,9 +223,9 @@ std::string PrepareGameData(const std::filesystem::path& rom, const std::filesys
     nlohmann::json manifest;
     {
         std::ifstream t(templatePath);
-        if (!t) return "missing " + templatePath.string();
+        if (!t) return notDump("missing " + templatePath.string() + " (it comes with the program: unpack the whole download)");
         manifest = nlohmann::json::parse(t, nullptr, false);
-        if (manifest.is_discarded()) return "damaged " + templatePath.string();
+        if (manifest.is_discarded()) return notDump("damaged " + templatePath.string());
     }
     const auto tmpl = manifest["source_template"];
     manifest.erase("source_template");
@@ -214,10 +238,12 @@ std::string PrepareGameData(const std::filesystem::path& rom, const std::filesys
         {"romfs_service_offset", romfs + level3},
         {"romfs_service_size", tmpl["romfs_service_size"]},
         {"layout_authority", tmpl["layout_authority"]},
+        {"template_file", templatePath.filename().string()},
+        {"template_hash", TemplateHash(templatePath)},
     };
     std::ofstream out(dataDir / "process_manifest.json");
     out << manifest.dump(1);
-    if (!out) return CantWrite(dataDir / "process_manifest.json", {});
+    if (!out) return notDump(CantWrite(dataDir / "process_manifest.json", {}));
     return {};
 }
 

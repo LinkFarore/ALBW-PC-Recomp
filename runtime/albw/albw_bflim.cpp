@@ -204,57 +204,122 @@ Image DecodeBflim(const uint8_t* data, size_t size, std::string* error) {
     return out;
 }
 
-Image DecodeBchTexture(const uint8_t* data, size_t size, int index, std::string* error) {
+namespace {
+
+// A BCH file's textures: each one's name, size, format and where its texels
+// are.  The texture table is in the content header (its fourth section);
+// each texture's first GPU command block sets the size (register 0x82),
+// address (0x85) and format (0x8E).  The address is relative to the data
+// section, or to the extended data section when the relocation table says
+// so (type 0x2A: the dungeon maps' room masks are there).
+struct BchEntry {
+    std::string Name;
+    int Width = 0, Height = 0;
+    uint8_t Format = 0xFF;  // NW4F
+    size_t At = 0;          // in the file
+};
+
+std::vector<BchEntry> ListBch(const uint8_t* data, size_t size, std::string* why) {
+    auto u32 = [&](size_t at) {
+        return at + 4 <= size ? uint32_t(data[at] | data[at + 1] << 8 | data[at + 2] << 16 | uint32_t(data[at + 3]) << 24)
+                              : 0u;
+    };
+    auto bad = [&](const char* w) {
+        if (why) *why = w;
+        return std::vector<BchEntry>{};
+    };
+    if (size < 0x40 || std::memcmp(data, "BCH", 3) != 0) return bad("not a BCH file");
+    const uint32_t content = u32(0x08), strings = u32(0x0C), commands = u32(0x10), dataStart = u32(0x14),
+                   extStart = u32(0x18), relocs = u32(0x1C), commandBytes = u32(0x28), relocBytes = u32(0x34);
+    if (content >= size || strings >= size || commands > size || commandBytes > size - commands ||
+        dataStart > size || extStart > size || relocs > size || relocBytes > size - relocs)
+        return bad("a damaged BCH header");
+    // Command words whose address is in the extended data section.
+    std::vector<uint32_t> extWords;
+    for (uint32_t r = 0; r + 4 <= relocBytes; r += 4) {
+        const uint32_t v = u32(relocs + r);
+        if ((v >> 25) == 0x2A) extWords.push_back(commands + (v & 0x1FFFFFF) * 4);
+    }
+    static const uint8_t kFormats[] = {RGBA8, RGB8, RGBA5551, RGB565, RGBA4, LA8, 0xFF, L8,
+                                       A8,    LA4,  L4,       A4,     ETC1,  ETC1A4};
+    const uint32_t table = content + u32(content + 3 * 12), count = u32(content + 3 * 12 + 4);
+    if (count > 4096 || table + size_t(count) * 4 > size) return bad("a damaged BCH texture table");
+    std::vector<BchEntry> out;
+    for (uint32_t t = 0; t < count; ++t) {
+        const size_t entry = size_t(content) + u32(table + 4 * t);
+        if (entry + 0x20 > size) return bad("a damaged BCH texture entry");
+        BchEntry e;
+        for (size_t n = size_t(strings) + u32(entry + 0x1C); n < size && data[n]; ++n) e.Name += char(data[n]);
+        const size_t block = size_t(commands) + u32(entry), words = u32(entry + 4);
+        if (block > size || words > (size - block) / 4) return bad("a damaged BCH texture entry");
+        uint32_t dims = 0, address = 0, pica = 0xFF;
+        size_t addressWord = 0;
+        for (size_t i = block; i + 8 <= block + words * 4;) {
+            const uint32_t param = u32(i), cmd = u32(i + 4);
+            const size_t paramAt = i;
+            i += 8;
+            const uint32_t reg = cmd & 0xFFFF, extra = (cmd >> 20) & 0x7FF;
+            const bool sequential = (cmd >> 31) != 0;
+            for (uint32_t k = 0; k <= extra; ++k) {
+                const size_t at = k == 0 ? paramAt : i;
+                const uint32_t value = u32(at);
+                if (k > 0) i += 4;
+                const uint32_t r = sequential ? reg + k : reg;
+                if (r == 0x82) dims = value;
+                if (r == 0x85) address = value, addressWord = at;
+                if (r == 0x8E) pica = value & 0xF;
+            }
+            if (extra & 1) i += 4;  // padding to 8 bytes
+        }
+        e.Width = int(dims >> 16 & 0x7FF), e.Height = int(dims & 0x7FF);
+        e.Format = pica < sizeof kFormats ? kFormats[pica] : 0xFF;
+        const bool ext = std::find(extWords.begin(), extWords.end(), uint32_t(addressWord)) != extWords.end();
+        e.At = size_t(ext ? extStart : dataStart) + address;
+        out.push_back(std::move(e));
+    }
+    if (out.empty()) return bad("no textures in the BCH file");
+    return out;
+}
+
+Image DecodeBchEntry(const uint8_t* data, size_t size, const BchEntry& e, std::string* error) {
     auto fail = [&](const char* why) {
         if (error) *error = why;
         return Image{};
     };
-    if (size < 0x2C || std::memcmp(data, "BCH", 3) != 0) return fail("not a BCH file");
-    auto u32 = [&](size_t at) { return uint32_t(data[at] | data[at + 1] << 8 | data[at + 2] << 16 | uint32_t(data[at + 3]) << 24); };
-    const uint32_t commands = u32(0x10), dataStart = u32(0x14), commandBytes = u32(0x28);
-    if (commands > size || commandBytes > size - commands || dataStart > size) return fail("a damaged BCH header");
-    // The GPU commands set each texture unit's size (register 0x82),
-    // address (0x85, from the data section) and format (0x8E): in that order.
-    int found = -1;
-    uint32_t dims = 0, address = 0;
-    bool haveDims = false, haveAddress = false;
-    for (size_t i = commands; i + 8 <= size_t(commands) + commandBytes;) {
-        const uint32_t param = u32(i), cmd = u32(i + 4);
-        i += 8;
-        const uint32_t reg = cmd & 0xFFFF, extra = (cmd >> 20) & 0x7FF;
-        const bool sequential = (cmd >> 31) != 0;
-        for (uint32_t k = 0; k <= extra; ++k) {
-            const uint32_t value = k == 0 ? param : (i + 4 <= size ? u32(i) : 0);
-            if (k > 0) i += 4;
-            const uint32_t r = sequential ? reg + k : reg;
-            if (r == 0x82) dims = value, haveDims = true;
-            if (r == 0x85) address = value, haveAddress = true;
-            if (r == 0x8E && haveDims && haveAddress && ++found == index) {
-                // PICA formats to the NW4F ones the decoder uses.
-                static const uint8_t kFormats[] = {RGBA8, RGB8, RGBA5551, RGB565, RGBA4, LA8, 0xFF, L8,
-                                                   A8,    LA4,  L4,       A4,     ETC1,  ETC1A4};
-                const uint32_t pica = value & 0xF;
-                if (pica >= sizeof kFormats || kFormats[pica] == 0xFF) return fail("an unknown texture format");
-                const int w = int(dims >> 16 & 0x7FF), h = int(dims & 0x7FF);
-                if (w < 8 || h < 8 || (w & 7) || (h & 7)) return fail("an odd texture size");
-                const size_t at = size_t(dataStart) + address;
-                if (at >= size) return fail("the texture is outside the file");
-                const std::vector<uint32_t> stored = DecodeTiles(data + at, size - at, w, h, kFormats[pica]);
-                if (stored.empty()) return fail("the texture is cut short");
-                Image out;
-                out.Width = w, out.Height = h;
-                out.Rgba.resize(size_t(w) * h);
-                // Unlike a BFLIM, these are stored top row first: the map
-                // pictures read in order have Death Mountain at the top and
-                // Kakariko on the left, as the game shows them (flipping the
-                // rows put the mountains at the bottom).
-                out.Rgba = stored;
-                return out;
-            }
-        }
-        if (extra & 1) i += 4;  // padding to 8 bytes
+    if (e.Format == 0xFF) return fail("an unknown texture format");
+    if (e.Width < 8 || e.Height < 8 || (e.Width & 7) || (e.Height & 7)) return fail("an odd texture size");
+    if (e.At >= size) return fail("the texture is outside the file");
+    Image out;
+    // Unlike a BFLIM, these are stored top row first: the map pictures read
+    // in order have Death Mountain at the top and Kakariko on the left, as
+    // the game shows them (flipping the rows put the mountains at the bottom).
+    out.Rgba = DecodeTiles(data + e.At, size - e.At, e.Width, e.Height, e.Format);
+    if (out.Rgba.empty()) return fail("the texture is cut short");
+    out.Width = e.Width, out.Height = e.Height;
+    return out;
+}
+
+}  // namespace
+
+Image DecodeBchTexture(const uint8_t* data, size_t size, int index, std::string* error) {
+    const std::vector<BchEntry> list = ListBch(data, size, error);
+    if (list.empty()) return {};
+    if (index < 0 || size_t(index) >= list.size()) {
+        if (error) *error = "no such texture in the BCH file";
+        return {};
     }
-    return fail("no such texture in the BCH file");
+    return DecodeBchEntry(data, size, list[size_t(index)], error);
+}
+
+std::vector<BchTexture> DecodeBchTextures(const uint8_t* data, size_t size, std::string* error) {
+    std::vector<BchTexture> out;
+    for (const BchEntry& e : ListBch(data, size, error)) {
+        BchTexture t;
+        t.Name = e.Name;
+        t.Picture = DecodeBchEntry(data, size, e, nullptr);
+        out.push_back(std::move(t));
+    }
+    return out;
 }
 
 }  // namespace albw

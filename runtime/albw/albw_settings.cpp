@@ -57,7 +57,11 @@ Settings LoadSettings(const std::filesystem::path& path) {
         Get(d, "layout", layout);
         s.Layout = LayoutFromId(layout, s.Layout);
         Get(d, "fullscreen", s.Fullscreen);
-        Get(d, "widescreen", s.Widescreen);
+        bool widescreen = true;  // before 0.9.7: on/off (16:9)
+        Get(d, "widescreen", widescreen);
+        s.Aspect = widescreen ? 1 : 0;
+        Get(d, "aspect", s.Aspect);
+        if (s.Aspect < 0 || s.Aspect > 3) s.Aspect = 1;
         Get(d, "window_width", s.WindowWidth);
         Get(d, "window_height", s.WindowHeight);
         Get(d, "fullscreen_width", s.FullscreenWidth);
@@ -69,6 +73,19 @@ Settings LoadSettings(const std::filesystem::path& path) {
         Get(d, "smooth_scaling", s.SmoothScaling);
         Get(d, "enhance", s.Enhance);
     }
+    if (auto p = j.value("picture", Json::object()); p.is_object()) {
+        Get(p, "brightness", s.Brightness);
+        Get(p, "contrast", s.Contrast);
+        Get(p, "saturation", s.Saturation);
+        Get(p, "gamma", s.Gamma);
+        Get(p, "color_filter", s.ColorFilter);
+        Get(p, "fxaa", s.Fxaa);
+        s.Brightness = std::clamp(s.Brightness, -0.5f, 0.5f);
+        s.Contrast = std::clamp(s.Contrast, 0.5f, 1.5f);
+        s.Saturation = std::clamp(s.Saturation, 0.0f, 2.0f);
+        s.Gamma = std::clamp(s.Gamma, 0.5f, 2.0f);
+        if (s.ColorFilter < 0 || s.ColorFilter > 3) s.ColorFilter = 0;
+    }
     if (auto g = j.value("graphics", Json::object()); g.is_object()) {
         Get(g, "auto_resolution", s.AutoResolution);
         Get(g, "resolution_scale", s.ResolutionScale);
@@ -76,6 +93,7 @@ Settings LoadSettings(const std::filesystem::path& path) {
         Get(g, "text_font", s.TextFont);
         if (s.TextFont < 0 || s.TextFont > 2) s.TextFont = 0;
         Get(g, "async_shaders", s.AsyncShaders);
+        Get(g, "gpu", s.Gpu);
         s.ResolutionScale = std::clamp(s.ResolutionScale, 1, 10);
         s.TextureFilter = std::clamp(s.TextureFilter, 0, 5);
     }
@@ -84,6 +102,10 @@ Settings LoadSettings(const std::filesystem::path& path) {
         Get(h, "minimap_opacity", s.MinimapOpacity);
         Get(h, "minimap_scale", s.MinimapScale);
         Get(h, "original", s.OriginalHud);
+        Get(h, "show_hearts", s.ShowHearts);
+        Get(h, "show_energy", s.ShowEnergy);
+        Get(h, "show_rupees", s.ShowRupees);
+        Get(h, "show_buttons", s.ShowButtons);
         s.MinimapOpacity = std::clamp(s.MinimapOpacity, 0.2f, 1.0f);
         s.MinimapScale = std::clamp(s.MinimapScale, 0.6f, 1.6f);
     }
@@ -104,6 +126,18 @@ Settings LoadSettings(const std::filesystem::path& path) {
         Get(b, "language", s.Language);
         if (!IsLanguageCode(s.Language)) s.Language = "en";
         Get(b, "show_fps", s.ShowFps);
+        Get(b, "hide_cursor", s.HideCursor);
+        Get(b, "pause_unfocused", s.PauseUnfocused);
+        Get(b, "mute_unfocused", s.MuteUnfocused);
+    }
+    if (auto in = j.value("input", Json::object()); in.is_object()) {
+        Get(in, "stick_dead_zone", s.StickDeadZone);
+        Get(in, "trigger_point", s.TriggerPoint);
+        Get(in, "walk_speed", s.WalkSpeed);
+        Get(in, "game_text_icons", s.GameTextIcons);
+        s.StickDeadZone = std::clamp(s.StickDeadZone, 0.05f, 0.40f);
+        s.TriggerPoint = std::clamp(s.TriggerPoint, 10, 90);
+        s.WalkSpeed = std::clamp(s.WalkSpeed, 20, 90);
     }
     if (auto in = j.value("controls", Json::object()); in.is_object()) {
         for (int i = 0; i < kActionCount; ++i) {
@@ -113,6 +147,15 @@ Settings LoadSettings(const std::filesystem::path& path) {
             Get(*it, "keys", b.Keys);
             Get(*it, "pad", b.Pad);
             s.Input[i] = std::move(b);
+        }
+        // Walk (new in 0.9.7) takes Left Shift unless the player already
+        // bound it to something else.
+        if (in.find(ActionId(Action::Walk)) == in.end()) {
+            auto& walk = s.Input[int(Action::Walk)].Keys;
+            for (int i = 0; i < kActionCount && !walk.empty(); ++i)
+                if (i != int(Action::Walk) &&
+                    std::find(s.Input[i].Keys.begin(), s.Input[i].Keys.end(), walk.front()) != s.Input[i].Keys.end())
+                    walk.clear();
         }
         // 0.9.6 moved Items / Gear / Bell from R / G / B to 1 / 2 / 3 (which
         // ZL and ZR had).  Settings that still have all five old keys get
@@ -202,7 +245,8 @@ bool SaveSettings(const Settings& live, const std::filesystem::path& path) {
     Json j;
     j["display"] = {{"layout", LayoutId(s.Layout)},
                     {"fullscreen", s.Fullscreen},
-                    {"widescreen", s.Widescreen},
+                    {"widescreen", s.Widescreen()},
+                    {"aspect", s.Aspect},
                     {"window_width", s.WindowWidth},
                     {"window_height", s.WindowHeight},
                     {"fullscreen_width", s.FullscreenWidth},
@@ -211,20 +255,31 @@ bool SaveSettings(const Settings& live, const std::filesystem::path& path) {
                     {"vsync", s.Vsync},
                     {"smooth_scaling", s.SmoothScaling},
                     {"enhance", s.Enhance}};
+    j["picture"] = {{"brightness", s.Brightness}, {"contrast", s.Contrast},    {"saturation", s.Saturation},
+                    {"gamma", s.Gamma},           {"color_filter", s.ColorFilter}, {"fxaa", s.Fxaa}};
     j["graphics"] = {{"auto_resolution", s.AutoResolution},
                      {"resolution_scale", s.ResolutionScale},
                      {"texture_filter", s.TextureFilter},
                      {"text_font", s.TextFont},
-                     {"async_shaders", s.AsyncShaders}};
+                     {"async_shaders", s.AsyncShaders},
+                     {"gpu", s.Gpu}};
     j["hud"] = {{"show_minimap", s.ShowMinimap},
                 {"minimap_opacity", s.MinimapOpacity},
                 {"minimap_scale", s.MinimapScale},
-                {"original", s.OriginalHud}};
+                {"original", s.OriginalHud},
+                {"show_hearts", s.ShowHearts},
+                {"show_energy", s.ShowEnergy},
+                {"show_rupees", s.ShowRupees},
+                {"show_buttons", s.ShowButtons}};
     j["texture_packs"] = {{"enabled", s.CustomTextures}, {"dump", s.DumpTextures}};
     j["audio"] = {{"volume", s.Volume}, {"mute", s.Mute}};
     j["behaviour"] = {{"pause_in_menu", s.PauseInMenu}, {"port_pause_menu", s.PortPauseMenu},
                       {"show_fps", s.ShowFps}, {"full_play_coins", s.FullPlayCoins},
-                         {"check_for_updates", s.CheckForUpdates}, {"language", s.Language}};
+                         {"check_for_updates", s.CheckForUpdates}, {"language", s.Language},
+                      {"hide_cursor", s.HideCursor}, {"pause_unfocused", s.PauseUnfocused},
+                      {"mute_unfocused", s.MuteUnfocused}};
+    j["input"] = {{"stick_dead_zone", s.StickDeadZone}, {"trigger_point", s.TriggerPoint},
+                  {"walk_speed", s.WalkSpeed}, {"game_text_icons", s.GameTextIcons}};
     Json controls = Json::object();
     for (int i = 0; i < kActionCount; ++i)
         controls[ActionId(static_cast<Action>(i))] = {{"keys", s.Input[i].Keys}, {"pad", s.Input[i].Pad}};

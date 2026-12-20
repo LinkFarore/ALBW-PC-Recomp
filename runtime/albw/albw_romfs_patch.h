@@ -49,7 +49,10 @@ private:
 // The single-screen HUD: hearts (and small keys) move from the bottom-left
 // to the top-left of the top screen, as in other Zelda games.  Returns a
 // line for the log.
-std::string AddHudLayoutPatches(RomFsPatcher& patcher);
+// `move`: the single-screen places (hearts top-left, the A prompt top-right).
+// `hideHearts` / `hideEnergy`: those panes scaled to nothing.
+std::string AddHudLayoutPatches(RomFsPatcher& patcher, bool move = true, bool hideHearts = false,
+                                bool hideEnergy = false);
 
 // The named files in a SARC archive: name -> (offset, size) inside it.
 std::map<std::string, std::pair<uint32_t, uint32_t>> SarcFiles(const std::vector<uint8_t>& archive);

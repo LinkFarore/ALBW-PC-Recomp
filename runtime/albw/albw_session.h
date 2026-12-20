@@ -3,6 +3,7 @@
 // windowed game and the headless test runner.
 #pragma once
 
+#include "albw_dungeon_map.h"
 #include "albw_font.h"
 
 #include "albw_romfs_patch.h"
@@ -36,11 +37,15 @@ struct SessionOptions {
     bool TraceSvcs = false;
     // Move the top-screen hearts to the top-left (single-screen HUD).
     bool HudLayoutPatch = false;
+    // The game's hearts / energy gauge hidden (the HUD settings).
+    bool HideHearts = false, HideEnergy = false;
     // Reword the few messages that send the player to the Touch Screen.
     bool TextPatch = true;
     // The text font option: the game's letters redrawn (USA and European
     // versions; see albw_font.h).
     TextFont Font = TextFont::Game;
+    // The button icons in the game's text, as the player's own buttons (albw_font.h).
+    ButtonIcons Icons;
     // The game's language: the 3DS system language it reads (English, French, Spanish).
     GameLanguage Language = GameLanguage::English;
     // The game textures to load for the port's own HUD (UiAtlas::Build's
@@ -87,6 +92,8 @@ public:
     // The game's HUD art (empty if it couldn't be read or the GPU couldn't
     // take it); on the GPU already.
     const UiAtlas& Art() const { return mArt; }
+    // The dungeons' floor maps (their pictures are in Art()).
+    const DungeonMaps& Dungeons() const { return mDungeons; }
     // The game's own text the port's menus use (item names, descriptions).
     const GameText& Text() const { return mText; }
     // The game's sounds for the port's menus (empty if they couldn't be read).
@@ -122,6 +129,7 @@ private:
     uint32_t mStateLoads = 0;
     FontReplacement mFont;  // built with the RomFS patches, handed to the GPU once it exists
     UiAtlas mArt;           // the game's HUD art (albw_ui_atlas.h), on the GPU too
+    DungeonMaps mDungeons;  // where the dungeon maps' pictures are in mArt
     GameText mText;         // the game's item names and descriptions (the pause menu)
 };
 

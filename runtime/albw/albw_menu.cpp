@@ -12,7 +12,9 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
+#include <sstream>
 
 namespace albw {
 
@@ -322,6 +324,11 @@ void Menu::DrawGame() {
           "kept at 300 instead.")
         ? Changed()
         : void();
+    Check("Pause when the window is in the background", &mSettings.PauseUnfocused,
+          "The game stops while another window is in front (alt-tab), and goes on when you come back.")
+        ? Changed()
+        : void();
+    Check("Mute when the window is in the background", &mSettings.MuteUnfocused) ? Changed() : void();
     {
         // The languages the player's copy of the game has.
         const auto& region = ActiveRegion();
@@ -409,10 +416,21 @@ void Menu::DrawDisplay(const Status& status) {
     Help("Single screen shows the top screen with the touch screen's items, rupees and map as a HUD; "
          "the whole touch screen comes up beside it for menus. F1 cycles the layouts.");
 
-    if (Check("Widescreen (16:9)", &mSettings.Widescreen,
-              "The 3D view is widened to 16:9: you see more at the sides instead of black bars. The game's own "
-              "hearts and text are stretched a little (7%). Off: the 3DS's 5:3."))
-        Changed();
+    static const char* kAspects[] = {"3DS (5:3)", "Widescreen 16:9", "16:10 (fills a Steam Deck)",
+                                     "Match the window (16:10 to 16:9)"};
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 17);
+    if (ImGui::BeginCombo("3D view", kAspects[std::clamp(mSettings.Aspect, 0, 3)])) {
+        for (int i = 0; i < 4; ++i)
+            if (ImGui::Selectable(kAspects[i], mSettings.Aspect == i)) {
+                mSettings.Aspect = i;
+                Changed();
+            }
+        ImGui::EndCombo();
+    }
+    Help("The 3D view's shape, so it fills your screen without black bars. 16:9 shows more at the sides "
+         "than the 3DS; 16:10 a little less (it fills a 16:10 screen). The game's own hearts and text "
+         "follow the shape a little (at most 7%). \"Match the window\" applies with the single-screen layout "
+         "(the others use 16:9).");
 
     Heading("Resolution");
     if (Check("Fullscreen", &mSettings.Fullscreen, "F11 also switches.")) Changed();
@@ -502,6 +520,46 @@ void Menu::DrawDisplay(const Status& status) {
               "A little more contrast and colour and a soft vignette (F2). The game's lighting is unchanged."))
         Changed();
     if (Check("Show FPS", &mSettings.ShowFps)) Changed();
+
+    Heading("Colour and light");
+    // Shown as percentages around the default; stored as the shader's factors.
+    auto percent = [&](const char* label, float* value, float lo, float hi, float zero, float scale) {
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
+        float v = (*value - zero) * scale;
+        if (ImGui::SliderFloat(label, &v, (lo - zero) * scale, (hi - zero) * scale, "%+.0f%%",
+                               ImGuiSliderFlags_AlwaysClamp)) {
+            *value = std::clamp(v / scale + zero, lo, hi);
+            Changed();
+        }
+    };
+    percent("Brightness", &mSettings.Brightness, -0.5f, 0.5f, 0.0f, 100.0f);
+    percent("Contrast", &mSettings.Contrast, 0.5f, 1.5f, 1.0f, 100.0f);
+    percent("Colour", &mSettings.Saturation, 0.0f, 2.0f, 1.0f, 100.0f);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
+    if (ImGui::SliderFloat("Gamma", &mSettings.Gamma, 0.5f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) Changed();
+    Help("For the game's picture. Gamma above 1 lifts the mid-tones (black and white stay put). "
+         "\"Reset colour and light\" below puts them all back.");
+    static const char* kFilters[] = {"Off", "Red-blind or red-weak (protan)", "Green-blind or green-weak (deutan)",
+                                     "Blue-blind or blue-weak (tritan)"};
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 17);
+    if (ImGui::BeginCombo("Colour-vision filter", kFilters[std::clamp(mSettings.ColorFilter, 0, 3)])) {
+        for (int i = 0; i < 4; ++i)
+            if (ImGui::Selectable(kFilters[i], mSettings.ColorFilter == i)) {
+                mSettings.ColorFilter = i;
+                Changed();
+            }
+        ImGui::EndCombo();
+    }
+    Help("Shifts the colours your eyes confuse into ones they tell apart, in the game and the HUD: hearts, "
+         "rupees, switches and crystals stand out.");
+    if (Check("Smooth jagged edges (FXAA)", &mSettings.Fxaa,
+              "Softens stair-stepped edges in the 3D picture. It works when the 3D resolution matches the screen or is higher; an enlarged picture is left as it is."))
+        Changed();
+    if (ImGui::Button("Reset colour and light")) {
+        mSettings.Brightness = 0, mSettings.Contrast = 1, mSettings.Saturation = 1, mSettings.Gamma = 1;
+        mSettings.ColorFilter = 0, mSettings.Fxaa = false;
+        Changed();
+    }
 }
 
 void Menu::DrawGraphics(const Status& status) {
@@ -554,6 +612,25 @@ void Menu::DrawGraphics(const Status& status) {
          "rounder lettering of other Zelda games' menus. A few symbols (and the Hylian script) keep "
          "the game's shapes, enlarged. USA and European versions.");
     ImGui::Spacing();
+    if (mGpus.size() > 1) {
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 17);
+        const std::string current = mSettings.Gpu.empty() ? "Automatic" : mSettings.Gpu;
+        if (ImGui::BeginCombo("Graphics card (next start)", current.c_str())) {
+            if (ImGui::Selectable("Automatic", mSettings.Gpu.empty())) {
+                mSettings.Gpu.clear();
+                Changed();
+            }
+            for (const auto& name : mGpus)
+                if (ImGui::Selectable(name.c_str(), mSettings.Gpu == name)) {
+                    mSettings.Gpu = name;
+                    Changed();
+                }
+            ImGui::EndCombo();
+        }
+        Help((std::string("Automatic picks a dedicated graphics card over a built-in one (laptops often have "
+                          "both). Now in use: ") + status.GpuName + ".").c_str());
+        ImGui::Spacing();
+    }
     if (Check("Compile shaders in the background (next start)", &mSettings.AsyncShaders,
               "Smoother the first time an effect appears, but while a shader compiles that effect is "
               "missing for a moment and the touch screen can flash through. Off is recommended."))
@@ -573,6 +650,16 @@ void Menu::DrawHud() {
         Changed();
     }
     ImGui::EndDisabled();
+    ImGui::Spacing();
+    if (Check("Rupees", &mSettings.ShowRupees, "The rupee counter, bottom-left (and Irene's bell beside it)."))
+        Changed();
+    if (Check("Item buttons", &mSettings.ShowButtons, "The X, Y and B items, top-right.")) Changed();
+    if (Check("Hearts (next start)", &mSettings.ShowHearts,
+              "The game's hearts. Hiding them (and the energy gauge) helps OLED screens that can burn in "
+              "a picture that never moves."))
+        Changed();
+    if (Check("Energy gauge (next start)", &mSettings.ShowEnergy, "The purple gauge for items and wall merging."))
+        Changed();
     ImGui::Spacing();
     if (Check("Original top-screen HUD (next start)", &mSettings.OriginalHud,
               "Keeps the hearts and the A prompt where the 3DS has them instead of moving them for the "
@@ -705,8 +792,29 @@ void Menu::DrawControls(const Status& status) {
     rows("3DS buttons", int(Action::A), int(Action::DRight));
     Help("The Circle Pad is the left stick on controllers; on the keyboard it's these keys:");
     rows("Circle Pad (keyboard)", int(Action::PadUp), int(Action::PadRight));
+    rows("##walk", int(Action::Walk), int(Action::Walk));
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
+    if (ImGui::SliderInt("Walking speed", &mSettings.WalkSpeed, 20, 90, "%d%%")) Changed();
     rows("The port", int(Action::Menu), int(Action::Menu));
     rows("##port2", int(Action::NextLayout), int(Action::QuickLoad));
+    Heading("Controller");
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
+    float dead = mSettings.StickDeadZone * 100;
+    if (ImGui::SliderFloat("Stick dead zone", &dead, 5, 40, "%.0f%%")) {
+        mSettings.StickDeadZone = dead / 100;
+        Changed();
+    }
+    Help("How far the left stick moves before Link does. Raise it if Link creeps on his own.");
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
+    if (ImGui::SliderInt("Trigger press point", &mSettings.TriggerPoint, 10, 90, "%d%%")) Changed();
+    Help("How far a trigger (LT, RT) is pressed before it counts.");
+    if (Check("Your buttons in the game's text (next start)", &mSettings.GameTextIcons,
+              "The A, B, X, Y, L and R icons in the game's messages show the controller plugged in at "
+              "start (its letters, or PlayStation's marks) or your keys. Off: the 3DS's buttons."))
+        Changed();
+    if (Check("Hide the mouse pointer while playing with a controller", &mSettings.HideCursor,
+              "It comes back as soon as the mouse moves."))
+        Changed();
     ImGui::Spacing();
     if (ImGui::Button("Reset all controls")) {
         mSettings.Input = DefaultBindings();
@@ -745,6 +853,43 @@ void Menu::DrawAbout(const Status& status) {
                                               : "software renderer");
     ImGui::Spacing();
     DrawUpdates();
+    Heading("Problems");
+    Help("Each start writes a log (the newest 10 are kept). A bug report needs the one from the session "
+         "where it happened.");
+    if (!mLogFolder.empty() && ImGui::Button("Open the logs folder")) OpenFolder(mLogFolder);
+    if (!mLogFile.empty()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Copy this session's log")) {
+            std::ifstream in(mLogFile, std::ios::binary);
+            std::ostringstream text;
+            text << in.rdbuf();
+            std::string log = text.str();
+            // The user name in paths stays out of a public report: the home
+            // folder becomes ~ (both slash styles, and Wine's Z: form).
+            std::string home;
+            if (const char* h = std::getenv("USERPROFILE")) home = h;
+            else if (const char* h2 = std::getenv("HOME")) home = h2;
+            if (home.size() > 3) {
+                for (std::string from : {home, std::string("Z:") + home}) {
+                    for (int pass = 0; pass < 2; ++pass) {
+                        if (pass == 1) std::replace(from.begin(), from.end(), '/', '\\');
+                        for (size_t at = log.find(from); at != std::string::npos; at = log.find(from, at + 1))
+                            log.replace(at, from.size(), "~");
+                    }
+                }
+            }
+            // Issues take long text, but keep the paste to its last 60 KB,
+            // from the start of a line.
+            std::string tail = log;
+            if (tail.size() > 60000) {
+                tail = tail.substr(tail.size() - 60000);
+                const size_t line = tail.find('\n');
+                if (line != std::string::npos) tail = tail.substr(line + 1);
+            }
+            Notify(SDL_SetClipboardText(tail.c_str()) == 0 ? "Log copied: paste it into your report"
+                                                            : "Couldn't copy the log");
+        }
+    }
     Heading("Thanks");
     Help("Azahar and Citra (GPL-2.0-or-later): the 3DS graphics core and texture packs.\n"
          "Dear ImGui (MIT): this menu.  SDL2 (zlib): window, controllers and sound.\n"
@@ -754,6 +899,7 @@ void Menu::DrawAbout(const Status& status) {
 
 void Menu::DrawUpdates() {
     Heading("Updates");
+    if (!mUpdatesNote.empty()) Help(mUpdatesNote.c_str());
     if (!mUpdater) return;
     Updater& u = *mUpdater;
     const float w = ImGui::GetFontSize() * 11;

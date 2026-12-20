@@ -42,8 +42,9 @@ screen**.
 |---|---|
 | **Native code** | All ~26,000 functions of the game recompiled ahead of time to C++. |
 | **One screen** | The top screen fills the window; the touch screen's buttons, rupees and map become a HUD drawn from the game's own art, and its menus slide in beside the picture. |
-| **Pause menu** | Start opens Items, Gear, the map of Hyrule and Lorule, and quick saves on one screen, with the game's own sounds and its music playing on. |
-| **Widescreen** | A 16:9 3D view: you see more of Hyrule at the sides instead of black bars. |
+| **Picture** | Brightness, contrast, colour and gamma, colour-vision filters and FXAA. |
+| **Pause menu** | Start opens Items, Gear, the maps of Hyrule, Lorule and the dungeon you're in, and quick saves on one screen, with the game's own sounds and its music playing on. |
+| **Widescreen** | A 16:9 3D view (or 16:10, or the window's own shape) that fills the screen: at 16:9 you see more of Hyrule at the sides instead of black bars. |
 | **Any resolution** | Window any size, borderless or exclusive fullscreen, 3D drawn to match your screen (up to 10× the 3DS). |
 | **Controllers** | Xbox, PlayStation and other controllers through SDL; every button rebindable. |
 | **Windows and Linux** | A Windows zip and a native Linux build (x86-64, Vulkan) from the same source. |
@@ -51,7 +52,8 @@ screen**.
 | **In-game menu** | Display, graphics, HUD, texture packs, audio, controls and save states. |
 | **Texture packs** | Azahar/Citra packs work as they are; dump the game's textures to make your own. |
 | **Save states** | Three slots, plus quick save/load. |
-| **Your saves** | Uses the game's own save files: bring them from your 3DS. |
+| **Your saves** | Uses the game's own save files: bring them from your 3DS. A damaged save is put back from a backup by itself. |
+| **RecompLauncher** | Set up and started from [RecompLauncher](https://recomplauncher.com) with your dump. |
 
 ## One screen instead of two
 
@@ -111,6 +113,7 @@ Every control can be changed in the menu's **Controls** page.
 | 3DS | Keyboard | Controller |
 |---|---|---|
 | Circle Pad | W A S D | Left stick |
+| Walk (hold) | Left Shift | (tilt the stick less) |
 | D-pad | Arrow keys | D-pad |
 | A / B / X / Y | K / J / I / U | A / B / Y / X |
 | L / R | Q / E | LB / RB |
@@ -140,9 +143,14 @@ game writes every texture it uses to `dump/textures/00040000000EC300/`.
 ## Troubleshooting
 
 - **The game crashed.** `albw.log` next to `albw.exe` says where. If you've started the
-  game again since, the crashed run's log is `albw.previous.log`. Please
+  game again since, the crashed run's log is in the `logs` folder, named by its date and
+  time (the last 10 sessions are kept). Please
   [open an issue](https://github.com/LinkFarore/ALBW-PC-Recomp/issues/new/choose) and
-  attach it.
+  attach it (Esc > About > *Copy this session's log* puts the current one on the clipboard).
+- **A save file is damaged** (the game crashed while saving): the game puts it back from
+  the newest good copy in `save-backups` when it starts, and says so.
+- **It runs slowly on a laptop.** The game picks a dedicated graphics card when there is
+  one; Esc > Graphics > *Graphics card* shows which is in use.
 - **Something looks or behaves wrong.** Run **Run self-test.bat**: it plays through the
   main features by itself (on a copy of your saves) and writes `selftest/report.html`.
 - **"Put your decrypted dump in..."** The game didn't find a `.3ds`, `.cci` or `.cia`

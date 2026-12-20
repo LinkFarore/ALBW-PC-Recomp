@@ -20,7 +20,7 @@ name=ALBW-PC-Recomp-v$version-$platform-x64
 stage=$out/$name
 rm -rf "$stage" && mkdir -p "$stage/licenses" "$stage/save"
 cp "$repo/config/"albw-*.process.json "$stage/"
-cp "$repo/THIRD_PARTY_NOTICES.md" "$repo/CHANGELOG.md" "$stage/"
+cp "$repo/THIRD_PARTY_NOTICES.md" "$repo/CHANGELOG.md" "$repo/recomplauncher.json" "$stage/"
 cp "$repo/licenses/"* "$stage/licenses/"
 cp "$repo/runtime/third_party/imgui/LICENSE.txt" "$stage/licenses/imgui-LICENSE.txt"
 cp "$repo/runtime/third_party/fonts/LICENSE-Roboto.txt" "$stage/licenses/"

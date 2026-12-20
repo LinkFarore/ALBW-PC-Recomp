@@ -25,7 +25,15 @@ constexpr float kNative = 400.0f / 240.0f;
 constexpr float kWide = 16.0f / 9.0f;  // what SetAspect is given when widescreen is on
 
 bool Near(float a, float b) { return std::fabs(a - b) < 0.002f; }
-
+// The aspects the port writes: 16:9, 16:10 and the window's own (a
+// multiple of 1/256 between them), and the 3DS's own 5:3.  A camera with one
+// of these is the top screen's; other aspects (the touch screen's 4:3, a
+// letterboxed or offscreen camera) are someone else's.
+constexpr float kLeast = 1.6f, kMost = 16.0f / 9.0f, kGrid = 256.0f;
+bool Ours(float a) {
+    if (Near(a, kNative) || Near(a, kMost) || Near(a, kLeast)) return true;
+    return a > kLeast && a < kMost && std::fabs(a * kGrid - std::round(a * kGrid)) < 1e-3f;
+}
 }  // namespace
 
 float Widescreen::Stretch() const { return mActive && mAspect > 0 ? mAspect / kNative : 1.0f; }
@@ -36,7 +44,7 @@ bool Widescreen::IsCamera(const uint8_t* p) const {
     if (word != ActiveRegion().PerspectiveCameraVtable) return false;
     float aspect;
     std::memcpy(&aspect, p + kCameraAspect, 4);
-    return Near(aspect, kNative) || (mApplied > 0 && Near(aspect, mApplied));
+    return Ours(aspect);
 }
 
 const uint8_t* Widescreen::Heap(Oot3dNativeGame::NativeA32Memory& memory) {
@@ -127,13 +135,30 @@ bool Widescreen::Frame(Oot3dNativeGame::NativeA32Memory& memory, bool field) {
         if (!memory.Read32(camera + kCameraAspect, &bits)) continue;
         const float aspect = std::bit_cast<float>(bits);
         if (Near(aspect, target)) continue;
-        if (!Near(aspect, kNative) && !(mApplied > 0 && Near(aspect, mApplied))) continue;  // someone else's
+        if (!Ours(aspect)) continue;  // someone else's
         if (want) mApplied = target;
         memory.Write32(camera + kCameraAspect, std::bit_cast<uint32_t>(target));
         memory.Write8(camera + kCameraDirty, 1);
     }
     mActive = want && !mCameras.empty();
     return mActive;
+}
+
+float ViewAspect(int setting, bool fillWindow, int width, int height) {
+    switch (setting) {
+    case 1: return kWide;
+    case 2: return kLeast;
+    case 3:
+        // The window's shape, between 16:10 and 16:9 (the game's own text and
+        // hearts are stretched with the view: no further than that).  Other
+        // layouts than the single screen: 16:9.
+        if (!fillWindow || width <= 0 || height <= 0) return kWide;
+        {
+            const float a = std::clamp(float(width) / float(height), kLeast, kMost);
+            return Near(a, kLeast) || Near(a, kMost) ? a : std::round(a * kGrid) / kGrid;  // see Ours
+        }
+    default: return 0;
+    }
 }
 
 }  // namespace albw

@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.9.7 (2026-12-20)
+
+- **Laptops use their dedicated graphics card.** With a built-in and a dedicated card,
+  the game picks the dedicated one; Esc > Graphics > *Graphics card* chooses another.
+- **Damaged saves come back by themselves.** Each save file has a checksum; one that
+  doesn't match (a crash while the game was saving) is put back from the newest good copy
+  in `save-backups` before the game reads it, with a notice. The damaged file is kept as
+  `save-backups/<name>.damaged`.
+- **Hide any part of the HUD** (Esc > HUD): the hearts, the energy gauge, the rupees and
+  the item buttons, each on its own. Hiding the hearts and gauge helps OLED screens.
+- **A log for every session.** `albw.log` is this session's; the last 10 are kept in the
+  `logs` folder. Every 30 seconds the log notes where you are. Esc > About has *Open the
+  logs folder* and *Copy this session's log*. The Linux version now writes `albw.log` too,
+  and notes crashes in it.
+- **Controls:** a *Walk* key (Left Shift, at a speed you set), the stick's dead zone and the
+  triggers' press point (Esc > Controls). The left stick now starts slow just past the dead
+  zone instead of jumping to a third of its speed.
+- **The mouse pointer hides** while you play with a controller, and comes back when the
+  mouse moves (Esc > Controls).
+- **Pause or mute in the background** (Esc > Game): the game stops, or goes quiet, while
+  another window is in front.
+- **The title screen and file select on one screen.** The title fills the window with the
+  game's "Press A" on a plate under the logo (your own button, in the game's words). The
+  file select comes up as a panel over the picture, with the top screen's file details
+  still showing below it. The story told over paintings (the title left alone) gets its
+  words as captions. Before, both screens sat side by side with black bars. Tab (or the
+  right stick's click) still shows the whole touch screen beside the picture there.
+- **Your buttons in the game's own text.** The A, B, X, Y, L and R icons in the game's
+  messages show the buttons you press: your controller's (Xbox or Nintendo letters,
+  PlayStation's ✕ ○ □ △, plugged in at start) or your keys; the letters themselves look as
+  before. Esc > Controls > *Your buttons in the game's text* turns it off. The pause menu's
+  prompts show PlayStation's marks too.
+- **Dungeon maps.** Inside a dungeon, the pause menu's Map page shows its floors, drawn
+  from the game's own pictures on the touch screen's stone panel, large: the rooms you
+  haven't been to stay dark as the game shows them, with the stairs, the entrance, where
+  Link is and the keys you hold. Up and down (or a click) change floors; Y shows the
+  world outside, A goes back to Link's floor. The minimap in the corner shows Link's floor
+  the same way, sharp at any size, instead of a piece of the touch screen.
+- **The 3D view's shape** (Esc > Display > *3D view*): the 3DS's 5:3, 16:9 (as before), 16:10
+  to fill a Steam Deck or a 16:10 monitor without bars, or *Match the window*, which follows
+  the window's shape between 16:10 and 16:9 as you resize it.
+- **Colour and light** (Esc > Display): brightness, contrast, colour and gamma, a
+  colour-vision filter (red-, green- or blue-weak) that moves the colours you confuse into
+  ones you tell apart (the HUD too), and FXAA to smooth jagged edges.
+- **RecompLauncher:** the release has a `recomplauncher.json`, so RecompLauncher can set
+  the game up from your dump and start it. Under RecompLauncher everything the game writes
+  goes in its data folder, and the launcher installs updates instead of the game.
+
 ## 0.9.6 (2026-12-19)
 
 - **The pause menu, rebuilt (on by default).** Start in the field opens it. 0.9.5's menu

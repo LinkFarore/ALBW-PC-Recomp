@@ -1,0 +1,98 @@
+{
+    "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+    "format": 1,
+    "name": "ALBW PC Recomp",
+    "repo": "LinkFarore/ALBW-PC-Recomp",
+    "inputs": [
+        {
+            "id": "game",
+            "label": "Your decrypted dump of The Legend of Zelda: A Link Between Worlds, any region (.3ds, .cci or decrypted .cia)",
+            "help": "The game reads its files from this dump while you play, so keep it where it is. Encrypted dumps are refused.",
+            "role": "game",
+            "formats": [
+                {
+                    "type": "file",
+                    "extensions": [
+                        "3ds",
+                        "cci",
+                        "cia"
+                    ]
+                }
+            ]
+        }
+    ],
+    "prepare": {
+        "program": [
+            "albw.exe",
+            "albw"
+        ],
+        "args": [
+            "--prepare",
+            "--game={input:game}"
+        ],
+        "label": "Reading the game's code and files from your dump (a few seconds)",
+        "done": [
+            "{data}/data/process_manifest.json"
+        ]
+    },
+    "start": {
+        "program": [
+            "albw.exe",
+            "albw"
+        ],
+        "args": []
+    },
+    "saves": [
+        "{data}/save"
+    ],
+    "folders": {
+        "saves": [
+            {
+                "path": "{data}/save"
+            }
+        ],
+        "logs": [
+            {
+                "path": "{data}/logs"
+            }
+        ],
+        "textures": [
+            {
+                "path": "{data}/load/textures/00040000000EC300"
+            }
+        ],
+        "states": [
+            {
+                "path": "{data}/states"
+            }
+        ]
+    },
+    "actions": [
+        {
+            "id": "saves",
+            "label": "Saves",
+            "help": "The game's own save files (Save_0.bin to Save_2.bin and SaveCommon.bin), the same as on a 3DS.",
+            "open": "saves"
+        },
+        {
+            "id": "logs",
+            "label": "Logs",
+            "help": "One log per play session; the newest 10 are kept. A bug report needs the one from the session with the problem.",
+            "open": "logs"
+        },
+        {
+            "id": "textures",
+            "label": "Texture packs",
+            "help": "Azahar and Citra texture packs for A Link Between Worlds go here.",
+            "open": "textures"
+        },
+        {
+            "id": "states",
+            "label": "Save states",
+            "open": "states"
+        }
+    ],
+    "exit_codes": {
+        "4": "The game can't find your dump of A Link Between Worlds any more. Choose it again with Set Up on the game's page."
+    }
+}

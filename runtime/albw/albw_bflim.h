@@ -29,4 +29,12 @@ Image DecodeBflim(const uint8_t* data, size_t size, std::string* error = nullptr
 // pictures are in World/Layout/MapTexture/*.bch), from its GPU commands.
 Image DecodeBchTexture(const uint8_t* data, size_t size, int index, std::string* error = nullptr);
 
+// All of a BCH file's textures with their names (an empty Picture for one
+// that couldn't be decoded); empty (and `error` set) if it isn't one.
+struct BchTexture {
+    std::string Name;
+    Image Picture;
+};
+std::vector<BchTexture> DecodeBchTextures(const uint8_t* data, size_t size, std::string* error = nullptr);
+
 }  // namespace albw

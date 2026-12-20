@@ -527,7 +527,10 @@ int SelfTest::Run() {
     const fs::path exe = fs::read_symlink("/proc/self/exe", ec);
 #endif
     Begin("Start");
-    if (!mGame.Start(exe, {"--control", "--windowed", "--save", U8(mDir / "save")}, mDir / "game.log")) {
+    // The player's own data folder (prepared game data, settings, texture
+    // packs), wherever it is (RecompLauncher, --user-data).
+    if (!mGame.Start(exe, {"--control", "--windowed", "--user-data", U8(mBase), "--save", U8(mDir / "save")},
+                     mDir / "game.log")) {
         Note(Result::Fail, "couldn't start the game.");
         WriteReport(0);
         return 1;

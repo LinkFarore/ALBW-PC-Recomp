@@ -44,9 +44,11 @@ The menu
 Press Esc (or the controller's Guide button, or Back+Start together) for the
 menu. It has:
   Game           pause, save states (3 slots), quit
-  Display        layout, widescreen (16:9), fullscreen (borderless or any
-                 display mode), window size (any size), vsync, smooth
-                 scaling, enhanced look, FPS
+  Display        layout, 3D view (5:3, 16:9, 16:10, the window's),
+                 fullscreen (borderless or any display mode), window size
+                 (any size), vsync, smooth scaling, enhanced look, FPS,
+                 colour and light (brightness, contrast, colour, gamma,
+                 colour-vision filter, FXAA)
   Graphics       3D resolution (matches your screen, or a fixed 1x-10x),
                  texture filter
   HUD            minimap on/off, size and opacity
@@ -60,13 +62,15 @@ Controls (all can be changed in the menu)
 --------
                   Keyboard            Controller
 Circle Pad        W A S D             left stick
+Walk (hold)       Left Shift          (tilt the stick less)
 D-pad             arrow keys          D-pad
 A B X Y           K J I U             A B Y X (Xbox labels)
 L R               Q E                 LB RB
 Start Select      Enter Backspace     Start Back   (Select opens the Items menu)
 
 Start opens the pause menu: Items (X or Y puts an item on that button), Gear,
-the Map (zoom with ZL/ZR or the mouse wheel, Y switches world) and Saves
+the Map (zoom with ZL/ZR or the mouse wheel, Y switches world; in a dungeon,
+up and down change floors) and Saves
 (three quick-save slots). L and R change page; B or Start close it. To get the
 game's own pause instead, turn off Esc > Game > "Start opens the port's pause
 menu".
@@ -98,7 +102,7 @@ In the single-screen layout the top screen is the picture while you play,
 with a HUD laid out like other Zelda games: hearts top-left, the X / Y / B
 buttons top-right in a diamond with the game's A-button prompt below them,
 rupees bottom-left beside the energy gauge, and the map bottom-right. The
-buttons, rupees and the overworld map are drawn from the game's own pictures
+buttons, rupees and the overworld and dungeon maps are drawn from the game's own pictures
 (you can click the buttons); each shows only when the touch screen shows it,
 and the rupees and map step aside while a message window is open. When the game puts something on the
 touch screen (the Items and Gear menus, the title and file select), both

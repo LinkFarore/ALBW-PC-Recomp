@@ -20,6 +20,7 @@ struct ButtonGlyph {
     enum class Shape { Round, Pill, Key };
     Shape Kind = Shape::Key;
     std::string Label;  // "A", "LB", "Q", "Space" ...
+    std::string Mark;   // instead of a label: a picture in the atlas ("ps-cross" ...)
 };
 
 class UiPainter {
@@ -71,6 +72,8 @@ public:
     float Text(std::string_view font, std::string_view utf8, float x, float y, float size, uint32_t color,
                Align align = Align::Left, float wrap = 0);
     float TextWidth(std::string_view font, std::u16string_view text, float size) const;
+    // Every letter of `text` is in the font (spaces and button icons aside).
+    bool CanDraw(std::string_view font, std::u16string_view text) const;
     float TextWidth(std::string_view font, std::string_view utf8, float size) const;
     // The height Text would use, without drawing.
     float TextHeight(std::string_view font, std::u16string_view text, float size, float wrap) const;

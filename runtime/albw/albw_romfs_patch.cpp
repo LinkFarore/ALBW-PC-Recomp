@@ -220,7 +220,7 @@ std::vector<uint32_t> FlanKeyValues(const uint8_t* d, uint32_t size, const std::
 
 }  // namespace
 
-std::string AddHudLayoutPatches(RomFsPatcher& patcher) {
+std::string AddHudLayoutPatches(RomFsPatcher& patcher, bool moveHud, bool hideHearts, bool hideEnergy) {
     const auto arc = patcher.Find("Archive/Lyt_Game.arc");
     if (!arc) return "HUD layout: Lyt_Game.arc not found";
     const auto archive = patcher.Read(arc->first, arc->second);
@@ -236,6 +236,31 @@ std::string AddHudLayoutPatches(RomFsPatcher& patcher) {
     // -154); the small keys above them (y -85).  They move to the top-left,
     // keys below them.  The animations that place them for the bottom
     // (below) are flattened to match.
+    // Hidden panes: scaled to nothing (no animation of this layout scales
+    // them, so they stay hidden).
+    int hidden = 0;
+    auto hide = [&](const std::string& name) {
+        const auto it = panes.find(name);
+        if (it == panes.end()) return;
+        patcher.Patch(arc->first + lyt->second.first + it->second + 0x44, Floats(0.0f, 0.0f));
+        ++hidden;
+    };
+    for (int i = 0; hideHearts && i < 20; ++i) {
+        char name[16];
+        std::snprintf(name, sizeof name, "L_Heart_%02d", i);
+        hide(name);
+    }
+    for (int i = 0; hideHearts && i < 3; ++i) {
+        char name[16];
+        std::snprintf(name, sizeof name, "L_Effects_%02d", i);
+        hide(name);
+    }
+    if (hideEnergy) {
+        hide("L_HangonGauge_00");
+        hide("L_HangonGaugeL_00");
+    }
+    if (!moveHud) return "HUD layout: " + std::to_string(hidden) + " panes hidden";
+
     constexpr float kDx = -32.0f;  // first heart at x -186
     constexpr float kRow1 = 110.0f, kRow2 = 96.0f, kKeys = 76.0f;
     int moved = 0;
@@ -309,7 +334,8 @@ std::string AddHudLayoutPatches(RomFsPatcher& patcher) {
             ++keys;
         }
     }
-    return "HUD layout: " + std::to_string(moved) + " panes moved, " + std::to_string(keys) + " animation keys changed";
+    return "HUD layout: " + std::to_string(moved) + " panes moved, " + std::to_string(hidden) + " hidden, " +
+           std::to_string(keys) + " animation keys changed";
 }
 
 }  // namespace albw

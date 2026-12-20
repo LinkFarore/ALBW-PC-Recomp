@@ -60,6 +60,8 @@ struct UiArtList {
     // The game's region folder ("JP", "KR"...): its own font draws the
     // letters the built-in typefaces haven't got.
     std::string GameFontFolder;
+    // Pictures the port draws itself (the PlayStation buttons' marks), by key.
+    std::vector<std::pair<std::string, Image>> Drawn;
 };
 
 // A font in the atlas: each letter's picture (the sprite "Key:<code>") and

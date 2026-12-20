@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 struct ImFont;
 
@@ -60,6 +61,15 @@ public:
     void Notify(std::string text);
     // The About page's update section uses this (optional).
     void SetUpdater(Updater* updater) { mUpdater = updater; }
+    // Shown in place of the update section when something else updates the game.
+    void SetUpdatesNote(std::string note) { mUpdatesNote = std::move(note); }
+    // The graphics cards to choose from (Vulkan device names), and the one in use.
+    void SetGpus(std::vector<std::string> names) { mGpus = std::move(names); }
+    // The folder of the session logs (the About page opens it) and the log in use.
+    void SetLogs(std::filesystem::path folder, std::filesystem::path current) {
+        mLogFolder = std::move(folder);
+        mLogFile = std::move(current);
+    }
     // Builds this frame's UI (between ImGui::NewFrame and ImGui::Render).
     void Draw(const Status& status);
 
@@ -99,6 +109,9 @@ private:
     double mNoticeUntil = 0;
     std::string mStateMessage;
     Updater* mUpdater = nullptr;
+    std::vector<std::string> mGpus;
+    std::string mUpdatesNote;
+    std::filesystem::path mLogFolder, mLogFile;
     // Texture pack scan (when the page is opened).
     struct {
         bool Scanned = false;

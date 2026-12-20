@@ -6,6 +6,8 @@
 #include "albw_region.h"
 #include "albw_utf8.h"
 
+#include <cstdlib>
+
 #include "albw_interp.h"
 #include "oot3d_native_a32_dsp_memory_adapter.h"
 #include "oot3d_native_whole_aot_runtime.h"
@@ -98,7 +100,11 @@ Session::Session(const SessionOptions& options, const GpuFactory& makeGpu) {
         std::string patchError;
         if (patcher->Open(mManifest->RomFsImagePath, mManifest->RomFsImageOffset, mManifest->RomFsImageSize,
                           &patchError)) {
-            if (options.HudLayoutPatch) std::fprintf(stderr, "[albw] %s\n", AddHudLayoutPatches(*patcher).c_str());
+            if (options.HudLayoutPatch || options.HideHearts || options.HideEnergy)
+                std::fprintf(stderr, "[albw] %s\n",
+                             AddHudLayoutPatches(*patcher, options.HudLayoutPatch, options.HideHearts,
+                                                 options.HideEnergy)
+                                 .c_str());
             // The game's own words for the port's menus, read before the text
             // patch replaces the archive they're in.
             if (options.HudArt)
@@ -107,13 +113,26 @@ Session::Session(const SessionOptions& options, const GpuFactory& makeGpu) {
                                         {"is_", "cl_", "L_Item_00_T_Btn_00", "L_Collect_00_T_Btn_00", "Cancel", "OK",
                                          "cmn_TelephoneCall_"}).c_str());
             if (options.TextPatch) std::fprintf(stderr, "[albw] %s\n", AddTextPatches(*patcher, language).c_str());
-            if (options.Font != TextFont::Game) {
+            if (options.Font != TextFont::Game || options.Icons.Use) {
                 // The Japanese and Korean fonts are mostly kana, kanji and
-                // hangul, which the built-in RocknRoll subset doesn't have.
+                // hangul, which the built-in RocknRoll subset doesn't have
+                // (and their many sheets, enlarged, would take a lot of
+                // video memory just for the button icons).
                 const std::string prefix = region->TextPrefix;
                 if (prefix == "US_" || prefix == "EU_") {
                     std::string report;
-                    mFont = BuildFontReplacement(*patcher, prefix.substr(0, 2), options.Font, &report);
+                    mFont = BuildFontReplacement(*patcher, prefix.substr(0, 2), options.Font, &report, options.Icons);
+                    // ALBW_DUMP_FONT=<file.pgm>: the first sheet's alpha (checking the icons).
+                    if (const char* dump = std::getenv("ALBW_DUMP_FONT"); dump && !mFont.Sheets.empty()) {
+                        const auto& sheet = mFont.Sheets.front();
+                        if (FILE* f = OpenFile(dump, "wb")) {
+                            std::fprintf(f, "P5\n%u %u\n255\n", sheet.Width, sheet.Height);
+                            for (uint32_t y = 0; y < sheet.Height; ++y)  // stored bottom row first
+                                for (uint32_t x = 0; x < sheet.Width; ++x)
+                                    std::fputc(sheet.Rgba[(size_t(sheet.Height - 1 - y) * sheet.Width + x) * 4 + 3], f);
+                            std::fclose(f);
+                        }
+                    }
                     std::fprintf(stderr, "[albw] %s\n", report.c_str());
                 } else {
                     std::fprintf(stderr, "[albw] text font: kept the game's (not for this version)\n");
@@ -123,6 +142,7 @@ Session::Session(const SessionOptions& options, const GpuFactory& makeGpu) {
                 UiArtList list = options.HudArt();
                 list.Characters = mText.Characters();  // the game text's letters, for the menus' lettering
                 list.GameFontFolder = std::string(region->TextPrefix).substr(0, 2);
+                std::fprintf(stderr, "[albw] %s\n", mDungeons.Load(*patcher, list).c_str());
                 std::fprintf(stderr, "[albw] %s\n", mArt.Build(*patcher, list).c_str());
             }
             mRomFs = patcher;
@@ -160,6 +180,7 @@ Session::Session(const SessionOptions& options, const GpuFactory& makeGpu) {
         } else {
             std::fprintf(stderr, "[albw] UI art: the GPU couldn't take it; the HUD uses the touch screen's pieces\n");
             mArt.Clear();
+            mDungeons = {};
         }
     }
     for (auto& sheet : mFont.Sheets)

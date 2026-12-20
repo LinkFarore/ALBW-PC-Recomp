@@ -149,10 +149,15 @@ float UiPainter::Glyph(const ButtonGlyph& glyph, float x, float y, float size, f
     const float rim = std::max(1.5f, size * 0.07f);
     Rect(x, y, w, size, kRim, r);
     Rect(x + rim, y + rim, w - 2 * rim, size - 2 * rim, kFace, std::max(0.0f, r - rim));
-    const bool big = round || glyph.Label.size() == 1;
-    const float textSize = size * (big ? 0.62f : 0.48f);
-    Text(big ? "title" : "text", glyph.Label, x + w / 2, y + (size - LineHeight(big ? "title" : "text", textSize)) / 2,
-         textSize, kLetter, Align::Center);
+    if (!glyph.Mark.empty() && mArt.Find(glyph.Mark)) {
+        const float m = size * 0.62f;
+        Sprite(glyph.Mark, x + (w - m) / 2, y + (size - m) / 2, m, m, kLetter);
+    } else {
+        const bool big = round || glyph.Label.size() == 1;
+        const float textSize = size * (big ? 0.62f : 0.48f);
+        Text(big ? "title" : "text", glyph.Label, x + w / 2,
+             y + (size - LineHeight(big ? "title" : "text", textSize)) / 2, textSize, kLetter, Align::Center);
+    }
     mOpacity = saved;
     return w;
 }
@@ -271,6 +276,14 @@ float UiPainter::TextWidth(std::string_view fontKey, std::u16string_view text, f
         width += Advance(*font, c, k, size);
     }
     return std::max(best, width);
+}
+
+bool UiPainter::CanDraw(std::string_view fontKey, std::u16string_view text) const {
+    const UiFont* font = mArt.FindFont(fontKey);
+    if (!font) return false;
+    for (const char32_t c : CodePoints(text))
+        if (c != U'\n' && c != U' ' && !IsButtonIcon(c) && !font->Find(c)) return false;
+    return true;
 }
 
 float UiPainter::TextWidth(std::string_view fontKey, std::string_view utf8, float size) const {

@@ -29,6 +29,7 @@
 #include "albw_selftest.h"
 #include "albw_context.h"
 #include "albw_hud_panes.h"
+#include "albw_screen_texts.h"
 #include "albw_input.h"
 #include "albw_keyboard.h"
 #include "albw_layout.h"
@@ -88,6 +89,15 @@
 #define ALBW_VERSION "dev"
 #endif
 
+#ifdef _WIN32
+// Laptops with two graphics chips: ask NVIDIA's and AMD's drivers for the
+// dedicated one (they look for these names in the program).
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -135,6 +145,197 @@ fs::path BackUpSaves(const fs::path& saveDir) {
     }
     return backup;
 }
+// An environment variable as UTF-8 ("" when it isn't set).
+std::string EnvText(const char* name) {
+#ifdef _WIN32
+    // The process's own wide environment (msvcrt's _wgetenv converts from
+    // the ANSI one and loses letters outside its code page).
+    const std::wstring wide(name, name + std::strlen(name));
+    const DWORD size = GetEnvironmentVariableW(wide.c_str(), nullptr, 0);
+    if (size == 0) return {};
+    std::wstring value(size, L'\0');
+    const DWORD got = GetEnvironmentVariableW(wide.c_str(), value.data(), size);
+    value.resize(got);
+    const auto u8 = std::filesystem::path(value).u8string();
+    return std::string(u8.begin(), u8.end());
+#else
+    const char* value = std::getenv(name);
+    return value ? value : "";
+#endif
+}
+
+// A save file the game would reject: the wrong size, or a checksum that
+// doesn't match (the slots keep a CRC-32 of bytes 0-3579 at 3580, and
+// SaveCommon.bin of 0-507 at 508).  A crash while the game wrote one is the
+// usual way to get one; the game then starts that file over.
+enum class SaveCheck { Good, Damaged, Unreadable };
+SaveCheck CheckSaveFile(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return SaveCheck::Unreadable;
+    std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (in.bad()) return SaveCheck::Unreadable;  // a read error, not the file's contents
+    const bool common = file.filename() == "SaveCommon.bin";
+    const size_t size = common ? 512 : 5636, covered = common ? 508 : 3580;
+    if (data.size() != size) return SaveCheck::Damaged;
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < covered; ++i) {
+        crc ^= data[i];
+        for (int k = 0; k < 8; ++k) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    crc = ~crc;
+    uint32_t stored = 0;
+    std::memcpy(&stored, data.data() + covered, 4);
+    return crc == stored ? SaveCheck::Good : SaveCheck::Damaged;
+}
+
+// Copies a file by its bytes, through a temporary file and a rename, so a
+// crash part-way leaves the old file (copy_file's overwrite fails with
+// MinGW's library).
+bool CopyOver(const fs::path& from, const fs::path& to) {
+    std::ifstream in(from, std::ios::binary);
+    std::ostringstream data;
+    data << in.rdbuf();
+    if (!in) return false;
+    fs::path tmp = to;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << data.str();
+        if (!out.flush()) return false;
+    }
+    std::error_code ec;
+    fs::rename(tmp, to, ec);
+    if (ec) fs::remove(tmp, ec);
+    return !ec;
+}
+
+// Puts damaged save files back from the newest backup that has a good copy
+// (before the game reads them).  Only a file that was read in full and has
+// the wrong size or checksum counts as damaged: one that can't be read (in
+// use, a cloud file that isn't downloaded) is left alone.  A missing slot
+// file is left alone too (the player may have removed it); a missing
+// SaveCommon.bin, next to slot files, comes back, since the game would
+// otherwise start fresh over all of them.  If none of the files present is
+// good, they're a kind this doesn't know (another version): nothing is
+// touched.  Returns what was put back, for a notice.
+std::vector<std::string> RepairSaves(const fs::path& saveDir) {
+    std::vector<std::string> repaired;
+    std::error_code ec;
+    if (!fs::is_directory(saveDir, ec)) return repaired;
+    const char* kNames[] = {"SaveCommon.bin", "Save_0.bin", "Save_1.bin", "Save_2.bin"};
+    std::map<std::string, SaveCheck> state;
+    bool anyGood = false, slots = false;
+    for (const char* name : kNames) {
+        if (!fs::exists(saveDir / name, ec)) continue;
+        state[name] = CheckSaveFile(saveDir / name);
+        anyGood |= state[name] == SaveCheck::Good;
+        slots |= std::string(name) != "SaveCommon.bin";
+    }
+    if (!anyGood) return repaired;
+    const fs::path backupRoot = saveDir.parent_path() / "save-backups";
+    std::vector<fs::path> backups;
+    for (const auto& entry : fs::directory_iterator(backupRoot, ec))
+        if (entry.is_directory(ec)) backups.push_back(entry.path());
+    std::sort(backups.rbegin(), backups.rend());  // newest first
+    char stamp[32];
+    const std::time_t now = std::time(nullptr);
+    std::strftime(stamp, sizeof stamp, "%Y-%m-%d_%H-%M-%S", std::localtime(&now));
+    for (const char* name : kNames) {
+        const auto it = state.find(name);
+        const bool present = it != state.end();
+        if (present && it->second != SaveCheck::Damaged) {
+            if (it->second == SaveCheck::Unreadable)
+                std::fprintf(stderr, "[saves] couldn't read %s; left as it is\n", name);
+            continue;
+        }
+        if (!present && !(slots && std::string(name) == "SaveCommon.bin")) continue;
+        for (const auto& backup : backups) {
+            const fs::path copy = backup / name;
+            if (!fs::exists(copy, ec) || CheckSaveFile(copy) != SaveCheck::Good) continue;
+            // The damaged one is kept beside the backups, in case the player wants it.
+            if (present) CopyOver(saveDir / name, backupRoot / (std::string(name) + "." + stamp + ".damaged"));
+            if (CopyOver(copy, saveDir / name) && CheckSaveFile(saveDir / name) == SaveCheck::Good) {
+                std::fprintf(stderr, "[saves] %s was %s: put back from save-backups/%s\n", name,
+                             present ? "damaged" : "missing", backup.filename().string().c_str());
+                repaired.push_back(std::string(name) + (present ? "" : " (missing)"));
+            }
+            break;
+        }
+    }
+    return repaired;
+}
+
+// The game's button icons (A B X Y L R) as this player's: the first
+// controller connected (its type: PlayStation marks, Nintendo or Xbox
+// letters) or, with none, the keyboard's keys.
+albw::ButtonIcons ButtonIconsFor(const albw::InputBindings& bindings) {
+    using Icon = albw::ButtonIcon;
+    albw::ButtonIcons out;
+    out.Use = true;
+    SDL_GameControllerType type = SDL_CONTROLLER_TYPE_UNKNOWN;
+    bool pad = false;
+    for (int i = 0; i < SDL_NumJoysticks(); ++i)
+        if (SDL_IsGameController(i)) {
+            pad = true;
+            type = SDL_GameControllerTypeForIndex(i);
+            break;
+        }
+    // ALBW_ICONS=keys|xbox|ps|nintendo picks one (tests, and checking them without that pad).
+    if (const char* forced = std::getenv("ALBW_ICONS")) {
+        const std::string f = forced;
+        pad = f != "keys";
+        type = f == "ps" ? SDL_CONTROLLER_TYPE_PS4 : f == "nintendo" ? SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO
+                                                                     : SDL_CONTROLLER_TYPE_XBOXONE;
+    }
+    const bool ps = type == SDL_CONTROLLER_TYPE_PS3 || type == SDL_CONTROLLER_TYPE_PS4 || type == SDL_CONTROLLER_TYPE_PS5;
+    const bool nintendo = type == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO ||
+                          type == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT ||
+                          type == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT ||
+                          type == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR;
+    auto shortKey = [](int scancode) {
+        std::string name = albw::KeyName(scancode);
+        static const std::map<std::string, std::string> kShort = {
+            {"Space", "Spc"}, {"Return", "Ent"}, {"Backspace", "Bk"}, {"Escape", "Esc"}, {"Tab", "Tab"},
+            {"Left Shift", "Sh"}, {"Right Shift", "Sh"}, {"Left Ctrl", "Ctl"}, {"Right Ctrl", "Ctl"},
+            {"Left Alt", "Alt"}, {"Right Alt", "Alt"}, {"Up", "Up"}, {"Down", "Dn"}, {"Left", "Lt"}, {"Right", "Rt"}};
+        if (const auto it = kShort.find(name); it != kShort.end()) return it->second;
+        if (name.rfind("Keypad ", 0) == 0) return "KP" + name.substr(7, 1);
+        // At most three letters, cut between UTF-8 characters (ü, é, ²).
+        size_t end = 0;
+        for (int letters = 0; end < name.size() && letters < 3; ++letters) {
+            ++end;
+            while (end < name.size() && (static_cast<unsigned char>(name[end]) & 0xC0) == 0x80) ++end;
+        }
+        return name.substr(0, end);
+    };
+    const albw::Action kActions[6] = {albw::Action::A, albw::Action::B, albw::Action::X,
+                                      albw::Action::Y, albw::Action::L, albw::Action::R};
+    for (int i = 0; i < 6; ++i) {
+        const albw::Binding& b = bindings[size_t(kActions[i])];
+        Icon& icon = out.Icons[i];
+        if (pad && !b.Pad.empty()) {
+            const std::string& n = b.Pad.front();
+            if (n == "a" || n == "b" || n == "x" || n == "y") {
+                icon.Kind = Icon::Shape::Round;
+                if (ps) icon.Symbol = n == "a" ? Icon::Mark::Cross : n == "b" ? Icon::Mark::Circle
+                                    : n == "x" ? Icon::Mark::Square : Icon::Mark::Triangle;
+                else icon.Label = std::string(1, char(std::toupper(n[0])));
+                continue;
+            }
+            icon.Kind = Icon::Shape::Rect;
+            if (n == "leftshoulder") icon.Label = ps ? "L1" : nintendo ? "L" : "LB";
+            else if (n == "rightshoulder") icon.Label = ps ? "R1" : nintendo ? "R" : "RB";
+            else if (n == "lefttrigger") icon.Label = ps ? "L2" : nintendo ? "ZL" : "LT";
+            else if (n == "righttrigger") icon.Label = ps ? "R2" : nintendo ? "ZR" : "RT";
+            else icon.Label = albw::PadName(n).substr(0, 2);
+            continue;
+        }
+        icon.Kind = Icon::Shape::Rect;
+        icon.Label = b.Keys.empty() ? "-" : shortKey(b.Keys.front());
+    }
+    return out;
+}
+
 using albw::Action;
 
 albw_gpu::WindowHandle HandleFor(SDL_Window* window) {
@@ -238,13 +439,29 @@ int main(int argc, char** argv) {
         if (!baseDir.has_filename()) baseDir = baseDir.parent_path();  // drop the trailing separator
         SDL_free(base);
     }
-    const fs::path settingsPath = albw::SettingsPath(baseDir);
+    // Where the game writes (settings, saves, states, logs, the prepared game
+    // data, texture packs, shader caches): next to the program, unless
+    // RecompLauncher (RECOMPLAUNCHER_DATA) or --user-data gives a folder.
+    fs::path userRoot = baseDir;
+    const bool underLauncher = EnvText("RECOMPLAUNCHER") == "1";
+    if (const std::string d = EnvText("RECOMPLAUNCHER_DATA"); !d.empty()) userRoot = albw::Utf8Path(d);
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--user-data" && i + 1 < argc) userRoot = albw::Utf8Path(argv[i + 1]);
+        else if (a.rfind("--user-data=", 0) == 0) userRoot = albw::Utf8Path(a.substr(12));
+    }
+    {
+        std::error_code ec;
+        fs::create_directories(userRoot, ec);
+    }
+    const fs::path settingsPath = albw::SettingsPath(userRoot);
     albw::Settings settings = albw::LoadSettings(settingsPath);
 
-    fs::path dataDir = baseDir / "data";
+    fs::path dataDir = userRoot / "data";
     fs::path romPath;
+    std::vector<std::string> repairedSaves;  // save files put back from backups (a notice)
     albw::SessionOptions options;
-    options.SaveDir = (baseDir / "save").string();
+    options.SaveDir = (userRoot / "save").string();
     SDL_Window* window = nullptr;
     options.Keyboard = [&window](const albw::KeyboardRequest& request) { return albw::AskForText(window, request); };
     bool software = false, control = false, validation = false, originalHud = settings.OriginalHud;
@@ -252,6 +469,7 @@ int main(int argc, char** argv) {
     int soakMinutes = 3;
     unsigned long afterPid = 0;  // --after: started by the updater, which is quitting
     bool pauseMenuForced = false;  // --pause-menu: the port's pause menu whatever the setting
+    bool prepareOnly = false;      // --prepare: get the game data ready, no window (RecompLauncher's setup step)
     // Command-line options override the settings for this run only (see
     // SetCommandLineOverrides: they're not written back).
     const albw::Settings loaded = settings;
@@ -261,7 +479,11 @@ int main(int argc, char** argv) {
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
         if (a == "--data") dataDir = albw::Utf8Path(next());
         else if (a == "--save") options.SaveDir = next();
-        else if (a == "--rom") romPath = albw::Utf8Path(next());
+        else if (a == "--rom" || a == "--game") romPath = albw::Utf8Path(next());
+        else if (a.rfind("--game=", 0) == 0) romPath = albw::Utf8Path(a.substr(7));
+        else if (a == "--prepare") prepareOnly = true;
+        else if (a == "--user-data") next();  // read above
+        else if (a.rfind("--user-data=", 0) == 0) {}
         else if (a.size() > 4 && a[0] != '-') romPath = albw::Utf8Path(a);  // a dump dropped onto the program
         else if (a == "--scale") run.ResolutionScale = std::max(1, std::stoi(next())), run.AutoResolution = false;
         else if (a == "--layout") run.Layout = LayoutFromArg(next());
@@ -282,7 +504,43 @@ int main(int argc, char** argv) {
         else if (a == "--pause-menu") pauseMenuForced = true;
         else if (a == "--after") afterPid = std::strtoul(next().c_str(), nullptr, 10);
     }
+    // RecompLauncher's Big Picture mode: start in fullscreen, for this run.
+    if (underLauncher && EnvText("RECOMPLAUNCHER_MODE") == "bigpicture") run.Fullscreen = true;
     albw::SetCommandLineOverrides(loaded, settings);
+
+    // RecompLauncher's setup step: prepare the game data from the player's
+    // copy without a window, printing "progress <0..1> <text>" lines.
+    if (prepareOnly) {
+        std::setvbuf(stdout, nullptr, _IONBF, 0);
+        std::printf("progress 0 Checking your copy of the game\n");
+        std::string previous;
+        const std::string problem = albw::CheckGameData(dataDir, &previous, baseDir);
+        std::error_code ec;
+        const bool same = romPath.empty() || (!previous.empty() && fs::equivalent(romPath, albw::Utf8Path(previous), ec));
+        if (problem.empty() && same) {
+            std::printf("progress 1 Already built\n");
+            return 0;
+        }
+        // A new version with the same dump: prepare again from it.
+        if (romPath.empty() && !previous.empty() && fs::is_regular_file(albw::Utf8Path(previous), ec))
+            romPath = albw::Utf8Path(previous);
+        if (romPath.empty()) {
+            std::printf("wrong-input game Choose your decrypted dump of A Link Between Worlds.\n");
+            return 2;
+        }
+        std::printf("progress 0.1 Reading the game's code and files from your copy\n");
+        bool dumpProblem = true;
+        const std::string error = albw::PrepareGameData(romPath, baseDir, dataDir, &dumpProblem);
+        if (!error.empty()) {
+            // Only a problem with the player's dump sends them back to choose
+            // another; anything else is reported as the step's failure.
+            if (dumpProblem) std::printf("wrong-input game %s\n", error.c_str());
+            else std::printf("%s\n", error.c_str());
+            return dumpProblem ? 2 : 1;
+        }
+        std::printf("progress 1 Ready to play\n");
+        return 0;
+    }
 #ifdef _WIN32
     // The program has no console window; --console opens one for its messages.
     if (console && AllocConsole()) {
@@ -299,19 +557,37 @@ int main(int argc, char** argv) {
         }
     }
 #endif
-    if (!control) albw::StartLogFile(baseDir / (selftest ? "selftest.log" : "albw.log"));
+    // albw.log is this session's log; logs/ keeps the last 10 sessions' (this
+    // one's too, as it's written: a crash's log is there for a bug report).
+    const fs::path logFolder = userRoot / "logs";
+    if (!control) {
+        albw::StartLogFile(userRoot / (selftest ? "selftest.log" : "albw.log"),
+                           selftest ? fs::path() : albw::SessionLogPath(logFolder));
+        if (!selftest) albw::PruneSessionLogs(logFolder, 10);
+    }
     std::fprintf(stderr, "ALBW PC Recomp %s\n", ALBW_VERSION);
+    {
+        const std::time_t now = std::time(nullptr);
+        char stamp[32];
+        std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", std::localtime(&now));
+        std::string args;
+        for (int i = 1; i < argc; ++i) args += std::string(" ") + argv[i];
+        std::fprintf(stderr, "started %s%s%s on %s\n", stamp, args.empty() ? "" : ", options:", args.c_str(),
+                     SDL_GetPlatform());
+    }
     albw::InstallCrashHandler();
     // The self-test plays the game in a second copy of the program (--control).
-    if (selftest) return albw::RunSelfTest(baseDir, soakMinutes);
+    if (selftest) return albw::RunSelfTest(userRoot, soakMinutes);
     // Azahar's log (log/albw_gpu_log.txt) and its user folder: texture packs
     // live next to the program, in Azahar's folder layout.
-    const auto u8 = baseDir.u8string();
+    const auto u8 = userRoot.u8string();
     std::string userDir(u8.begin(), u8.end());
     userDir += static_cast<char>(fs::path::preferred_separator);
     albw_gpu::StartEmulatorLog(userDir);
 
     options.HudLayoutPatch = !originalHud;
+    options.HideHearts = !settings.ShowHearts;
+    options.HideEnergy = !settings.ShowEnergy;
     // The field HUD drawn from the game's own art (hardware renderer only).
     if (!software)
         options.HudArt = [&window] {
@@ -346,6 +622,7 @@ int main(int argc, char** argv) {
     }
     if (!control) {
         const fs::path saveDir = albw::Utf8Path(options.SaveDir);
+        repairedSaves = RepairSaves(saveDir);
         const fs::path backup = BackUpSaves(saveDir);
         if (!backup.empty()) std::fprintf(stderr, "saves backed up to %s\n", backup.string().c_str());
         // Saves brought from a 3DS without SaveCommon.bin: the game would start
@@ -378,9 +655,15 @@ int main(int argc, char** argv) {
     // Again when the data is unusable: code.bin gone, or the dump it reads from
     // moved, deleted or changed (the folder was moved after the first run).
     std::string previousDump;
-    const std::string dataProblem = albw::CheckGameData(dataDir, &previousDump);
+    const std::string dataProblem = albw::CheckGameData(dataDir, &previousDump, baseDir);
     if (!dataProblem.empty()) std::fprintf(stderr, "game data: %s\n", dataProblem.c_str());
     if (!dataProblem.empty() || !romPath.empty()) {
+        // Made by an older version (or the data is damaged), with the dump
+        // still where it was: prepare again from it.
+        if (romPath.empty() && !previousDump.empty()) {
+            std::error_code ec;
+            if (fs::is_regular_file(albw::Utf8Path(previousDump), ec)) romPath = albw::Utf8Path(previousDump);
+        }
         if (romPath.empty()) {
             // The program's folder first, then the folder above it.
             for (const auto& dir : {baseDir, baseDir.parent_path()}) {
@@ -397,7 +680,14 @@ int main(int argc, char** argv) {
             }
         }
         std::string error;
-        if (romPath.empty()) {
+        if (romPath.empty() && underLauncher) {
+            error = "The game can't find your dump of A Link Between Worlds";
+            if (!previousDump.empty()) error += " (it isn't at " + previousDump + " any more)";
+            error += ".\n\nChoose it again on the game's page in RecompLauncher (Set Up).";
+            std::fprintf(stderr, "%s\n", error.c_str());
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "A Link Between Worlds", error.c_str(), nullptr);
+            return 4;  // recomplauncher.json's exit_codes explains it too
+        } else if (romPath.empty()) {
             error = "Put your decrypted dump of A Link Between Worlds (a .3ds, .cci or decrypted .cia file) in\n" +
                     baseDir.string() + "\nand start the game again.";
             if (!previousDump.empty())
@@ -443,11 +733,25 @@ int main(int argc, char** argv) {
 
     {
         std::error_code ec;
-        fs::create_directories(baseDir / "load" / "textures" / "00040000000EC300", ec);
+        fs::create_directories(userRoot / "load" / "textures" / "00040000000EC300", ec);
         // Dumping writes a pack.json template there first (Azahar's), so the folder must exist.
-        if (settings.DumpTextures) fs::create_directories(baseDir / "dump" / "textures" / "00040000000EC300", ec);
+        if (settings.DumpTextures) fs::create_directories(userRoot / "dump" / "textures" / "00040000000EC300", ec);
     }
     albw_gpu::VulkanOptions vk;
+    std::vector<std::string> gpuNames;
+#ifdef ALBW_ENABLE_VULKAN
+    if (!software) {
+        // The graphics card: the player's choice, else a dedicated one.
+        const auto devices = albw_gpu::ListVulkanDevices();
+        for (const auto& d : devices) {
+            gpuNames.push_back(d.Name);
+            std::fprintf(stderr, "[gpu] found %s (%s)\n", d.Name.c_str(), d.Discrete ? "dedicated" : "built-in or other");
+        }
+        vk.PhysicalDevice = albw_gpu::PickVulkanDevice(devices, settings.Gpu);
+        if (!settings.Gpu.empty() && (vk.PhysicalDevice >= devices.size() || devices[vk.PhysicalDevice].Name != settings.Gpu))
+            std::fprintf(stderr, "[gpu] the chosen card (%s) isn't there; picking one\n", settings.Gpu.c_str());
+    }
+#endif
     vk.ResolutionScale = settings.ResolutionScale;
     // Vsync on means mailbox here (see ApplySettings): no tearing, and presenting never
     // blocks the game, which the audio paces.
@@ -466,10 +770,23 @@ int main(int argc, char** argv) {
     SDL_Texture* sdlTexture = nullptr;
     bool running = true;
     try {
+        // The game's button icons as the player's buttons: the controller
+        // plugged in at start (its own letters or PlayStation's marks), else
+        // the keyboard's keys.  Not in control mode (the tests' pictures).
+        if ((!control && settings.GameTextIcons) || std::getenv("ALBW_ICONS")) options.Icons = ButtonIconsFor(settings.Input);
         albw::Session game(options, [&](auto& memory, const auto& config) -> std::unique_ptr<albw_gpu::Gpu> {
             if (!software) {
                 try {
-                    return albw_gpu::CreateVulkanGpu(memory, config, HandleFor(window), vk);
+                    try {
+                        return albw_gpu::CreateVulkanGpu(memory, config, HandleFor(window), vk);
+                    } catch (const std::exception& e) {
+                        if (vk.PhysicalDevice == 0) throw;
+                        // The card picked (or chosen) didn't work: Vulkan's own first one next.
+                        std::fprintf(stderr, "[gpu] device %u failed (%s); trying the first one\n", vk.PhysicalDevice,
+                                     e.what());
+                        vk.PhysicalDevice = 0;
+                        return albw_gpu::CreateVulkanGpu(memory, config, HandleFor(window), vk);
+                    }
                 } catch (const std::exception& e) {
                     std::fprintf(stderr, "Vulkan unavailable (%s); using the software renderer\n", e.what());
                     software = true;
@@ -532,11 +849,15 @@ int main(int argc, char** argv) {
         auto applySettings = [&]() {
             layout.Kind = settings.Layout;
             layout.Enhance = settings.Enhance;
-            widescreen.SetAspect(settings.Widescreen ? 16.0f / 9.0f : 0.0f);
+            layout.Picture = {settings.Brightness, settings.Contrast, settings.Saturation, settings.Gamma,
+                              settings.ColorFilter, settings.Fxaa};
+            widescreen.SetAspect(
+                albw::ViewAspect(settings.Aspect, settings.Layout == albw::LayoutKind::Single, drawW, drawH));
             layout.ShowMinimap = settings.ShowMinimap;
             layout.OriginalGameHud = originalHud;
             layout.MinimapScale = settings.MinimapScale;
             layout.MinimapOpacity = settings.MinimapOpacity;
+            albw::SetTriggerPoint(settings.TriggerPoint);
             const int mode[3] = {settings.FullscreenWidth, settings.FullscreenHeight, settings.FullscreenRefresh};
             const bool modeChanged = std::memcmp(mode, fullscreenMode, sizeof mode) != 0;
             if (settings.Fullscreen != fullscreen || (fullscreen && modeChanged)) {
@@ -571,7 +892,7 @@ int main(int argc, char** argv) {
         };
 
         // ---- Save states ----
-        const fs::path statesDir = baseDir / "states";
+        const fs::path statesDir = userRoot / "states";
         auto statePath = [&](int slot) { return statesDir / ("slot" + std::to_string(slot) + ".state"); };
         // A state, and beside it what the pause menu's slot card shows
         // (hearts, rupees, the place: "<state>.info", a line of numbers).
@@ -600,7 +921,7 @@ int main(int argc, char** argv) {
         hooks.LoadState = [&](int slot) { return game.LoadState(statePath(slot).string()); };
         hooks.StateExists = [&](int slot) { return fs::exists(statePath(slot)); };
         hooks.Quit = [&]() { running = false; };
-        albw::Menu menu(settings, settingsPath, baseDir, hooks);
+        albw::Menu menu(settings, settingsPath, userRoot, hooks);
         bool menuReady = false;
         if (!software) {
             menu.Init(window);
@@ -612,8 +933,21 @@ int main(int argc, char** argv) {
         // Updates from the GitHub Releases page (the menu's About page).
         albw::Updater updater(baseDir, ALBW_VERSION);
         updater.CleanUp();
-        menu.SetUpdater(&updater);
-        if (settings.CheckForUpdates && !control && menuReady) updater.Check();
+        // Under RecompLauncher the launcher installs updates (the game mustn't
+        // replace its own files there).
+        if (!underLauncher) menu.SetUpdater(&updater);
+        else menu.SetUpdatesNote("RecompLauncher keeps the game up to date.");
+        menu.SetGpus(gpuNames);
+        menu.SetLogs(logFolder, userRoot / "albw.log");
+        if (!repairedSaves.empty()) {
+            std::string names;
+            for (const auto& n : repairedSaves) names += (names.empty() ? "" : ", ") + n;
+            menu.Notify("Save files put back from a backup: " + names);
+        }
+        if (settings.CheckForUpdates && !control && menuReady && !underLauncher) updater.Check();
+        // RecompLauncher says which controller is plugged in: its button
+        // letters from the first frame.
+        if (!EnvText("RECOMPLAUNCHER_PAD").empty()) layout.PadButtonLetters = true;
         bool updateNoticed = false;
 
         // ---- Following the game ----
@@ -630,6 +964,8 @@ int main(int argc, char** argv) {
                 widescreen.StateLoaded();
                 justLoaded = true;
             }
+            widescreen.SetAspect(
+                albw::ViewAspect(settings.Aspect, settings.Layout == albw::LayoutKind::Single, drawW, drawH));
             layout.TopStretch = widescreen.Frame(game.Process().Memory(), ui.Context == albw::UiContext::Field)
                                     ? widescreen.Stretch()
                                     : 1.0f;
@@ -678,6 +1014,31 @@ int main(int argc, char** argv) {
             }
             layout.Art = hudArtComplete ? &game.Art() : nullptr;
             {
+                // No field UI: the title's prompt, the story's caption, or
+                // the touch screen as a panel (albw_layout.cpp).
+                static albw::ScreenTextReader textReader;
+                const bool noUi = layout.Kind == albw::LayoutKind::Single && ui.Context == albw::UiContext::Unknown;
+                // The touch screen comes up as a panel only in the title's
+                // scene (the file select), never over loads or cutscenes;
+                // a blank touch screen not at all (held a few frames, so
+                // fades don't make it pop on and off).
+                static bool blank = false;
+                static int blankFrames = 0;
+                const bool nowBlank = haveThumb && albw::ScreenBlank(thumb);
+                if (nowBlank == blank) blankFrames = 0;
+                else if (++blankFrames >= 6) blank = nowBlank, blankFrames = 0;
+                const auto texts = layout.Kind == albw::LayoutKind::Single
+                                       ? textReader.Read(game.Process().Memory(), noUi, nowBlank)
+                                       : albw::ScreenTexts{};
+                layout.TitleText = texts.Title;
+                layout.TitleOpacity = texts.TitleOpacity;
+                layout.TitleScreen = noUi && texts.TitleShown;
+                layout.StoryScreen = texts.StoryShown;
+                layout.StoryText = texts.Story;
+                layout.StoryOpacity = texts.StoryOpacity;
+                layout.BottomBlank = blank || !texts.MenuScene;
+            }
+            {
                 // A frame or two without the player's data (an area loading,
                 // the object rebuilt) keeps the last: the HUD doesn't flicker
                 // to the touch screen's pieces and back.
@@ -688,6 +1049,27 @@ int main(int argc, char** argv) {
                     layout.Player = player;
                 } else if (++staleFrames > 30 || !layout.Player.Valid) {
                     layout.Player = player;
+                }
+            }
+            {
+                // The dungeon's rooms seen, for the minimap: the rooms twice a
+                // second (the game marks a room when Link walks in), Link's
+                // floor every frame (a few reads).
+                static int dungeonFrames = 0;
+                static const albw::DungeonMapArt* tried = nullptr;
+                const albw::DungeonMapArt* art = game.Dungeons().ForCourse(layout.Player.Course);
+                if (!art) {
+                    layout.Dungeon = tried = nullptr;
+                    layout.DungeonRooms = {};
+                } else if (art != tried || ++dungeonFrames >= 30) {
+                    dungeonFrames = 0;
+                    tried = art;
+                    layout.DungeonRooms = albw::ReadDungeonState(game.Process().Memory());
+                    layout.Dungeon = layout.DungeonRooms.Valid && layout.DungeonRooms.Course == art->Course ? art
+                                                                                                           : nullptr;
+                } else if (layout.Dungeon) {
+                    const auto now = albw::ReadDungeonState(game.Process().Memory(), false);
+                    if (now.Valid && now.Course == art->Course) layout.DungeonRooms.LinkFloor = now.LinkFloor;
                 }
             }
             if ((haveThumb || panes.Valid) && !layout.TouchOverlay()) {
@@ -704,6 +1086,9 @@ int main(int argc, char** argv) {
                     target.Y = shown * panes.Y;
                     target.Bell = shown * panes.Bell;
                 }
+                // Pieces the player hid (HUD settings).
+                if (!settings.ShowRupees) target.Rupees = 0;
+                if (!settings.ShowButtons) target.X = target.Y = target.B = 0;
                 layout.Hud.BellBlocked = panes.Valid && panes.BellBlocked;
                 if (ui.Mode != 13) target.Bell = 0;  // only mode 13 has Irene's bell
                 if (ui.MessageOpen) target.Rupees = target.Map = 0;  // make way for the message window
@@ -746,6 +1131,7 @@ int main(int argc, char** argv) {
         bool mouseClicked = false, mouseMoved = false;
         float mouseWheel = 0;
         pause.SetText(&game.Text());
+        pause.SetDungeonMaps(&game.Dungeons());
         {
             albw::PauseMenu::Hooks ph;
             ph.SaveState = saveStateSlot;
@@ -789,25 +1175,56 @@ int main(int argc, char** argv) {
             ph.OpenSettings = [&]() {
                 if (menuReady && !menu.IsOpen()) menu.Toggle();
             };
-            ph.Glyph = [&](albw::Action a) {
+            auto glyphFor = [&](albw::Action a) {
                 // The player's own button: the controller's (its letter, or
                 // a shoulder's name) or the keyboard's key.
                 using Shape = albw::ButtonGlyph::Shape;
                 const albw::Binding& b = settings.Input[size_t(a)];
                 if (layout.PadButtonLetters && !b.Pad.empty()) {
                     const std::string& n = b.Pad.front();
-                    if (n == "a" || n == "b" || n == "x" || n == "y")
+                    const SDL_GameControllerType type = pad ? SDL_GameControllerGetType(pad) : SDL_CONTROLLER_TYPE_UNKNOWN;
+                    const bool ps = type == SDL_CONTROLLER_TYPE_PS3 || type == SDL_CONTROLLER_TYPE_PS4 ||
+                                    type == SDL_CONTROLLER_TYPE_PS5;
+                    if (n == "a" || n == "b" || n == "x" || n == "y") {
+                        if (ps)  // PlayStation's marks: cross, circle, square, triangle
+                            return albw::ButtonGlyph{Shape::Round, "",
+                                                     n == "a" ? "ps-cross" : n == "b" ? "ps-circle"
+                                                     : n == "x" ? "ps-square" : "ps-triangle"};
                         return albw::ButtonGlyph{Shape::Round, std::string(1, char(std::toupper(n[0])))};
-                    static const std::map<std::string, std::string> kShort = {
+                    }
+                    // Shoulders and the rest by the controller's own names.
+                    const bool nintendo = type == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO ||
+                          type == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT ||
+                          type == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT ||
+                          type == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR;
+                    static const std::map<std::string, std::string> kXbox = {
                         {"leftshoulder", "LB"}, {"rightshoulder", "RB"}, {"lefttrigger", "LT"},
                         {"righttrigger", "RT"}, {"start", "Start"},      {"back", "Back"},
                         {"leftstick", "LS"},    {"rightstick", "RS"},    {"guide", "Home"}};
-                    const auto it = kShort.find(n);
-                    return albw::ButtonGlyph{Shape::Pill, it != kShort.end() ? it->second : albw::PadName(n)};
+                    static const std::map<std::string, std::string> kPs = {
+                        {"leftshoulder", "L1"}, {"rightshoulder", "R1"}, {"lefttrigger", "L2"},
+                        {"righttrigger", "R2"}, {"start", "Options"},    {"back", "Share"},  // PS4 names
+                        {"leftstick", "L3"},    {"rightstick", "R3"},    {"guide", "PS"}};
+                    static const std::map<std::string, std::string> kNintendo = {
+                        {"leftshoulder", "L"}, {"rightshoulder", "R"}, {"lefttrigger", "ZL"},
+                        {"righttrigger", "ZR"}, {"start", "+"},       {"back", "-"},
+                        {"leftstick", "LS"},   {"rightstick", "RS"},  {"guide", "Home"}};
+                    const auto& names = ps ? kPs : nintendo ? kNintendo : kXbox;
+                    if (type == SDL_CONTROLLER_TYPE_PS5 && n == "back") return albw::ButtonGlyph{Shape::Pill, "Create"};
+                    const auto it = names.find(n);
+                    return albw::ButtonGlyph{Shape::Pill, it != names.end() ? it->second : albw::PadName(n)};
                 }
                 if (!b.Keys.empty()) return albw::ButtonGlyph{Shape::Key, albw::KeyName(b.Keys.front())};
                 if (!b.Pad.empty()) return albw::ButtonGlyph{Shape::Pill, albw::PadName(b.Pad.front())};
                 return albw::ButtonGlyph{Shape::Key, "-"};
+            };
+            ph.Glyph = glyphFor;
+            // The game's icons in its own text (A B X Y L R) drawn over the
+            // picture (the title's prompt) as the player's buttons too.
+            layout.Glyphs = [glyphFor](int icon) {
+                static constexpr albw::Action kIcons[] = {albw::Action::A, albw::Action::B, albw::Action::X,
+                                                          albw::Action::Y, albw::Action::L, albw::Action::R};
+                return glyphFor(kIcons[std::clamp(icon, 0, 5)]);
             };
             ph.Sound = [&](albw::MenuSound sound) { game.Sound().Play(sound); };
             pause.SetHooks(std::move(ph));
@@ -961,7 +1378,21 @@ int main(int argc, char** argv) {
             if (pad) {
                 const float px = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX) / 32767.0f;
                 const float py = -SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY) / 32767.0f;
-                if (std::hypot(px, py) > 0.15f) sx = px, sy = py;
+                // Past the dead zone the stick's range starts from 0 again,
+                // so a small tilt still walks slowly.
+                // Past the dead zone the tilt is rescaled to start at 0.15,
+                // where the old fixed dead zone started (the game may
+                // ignore smaller values): at the default 0.15 nothing changes.
+                const float m = std::hypot(px, py), dead = settings.StickDeadZone;
+                if (m > dead) {
+                    constexpr float kStart = 0.15f;
+                    const float out = kStart + (1.0f - kStart) * std::min(1.0f, (m - dead) / (1.0f - dead));
+                    sx = px * out / m, sy = py * out / m;
+                }
+            }
+            if (held[int(Action::Walk)]) {
+                const float m = std::hypot(sx, sy), walk = settings.WalkSpeed / 100.0f;
+                if (m > walk) sx *= walk / m, sy *= walk / m;
             }
             in.CirclePadX = static_cast<int16_t>(std::lround(std::clamp(sx, -1.f, 1.f) * 156));
             in.CirclePadY = static_cast<int16_t>(std::lround(std::clamp(sy, -1.f, 1.f) * 156));
@@ -1174,7 +1605,15 @@ int main(int argc, char** argv) {
                         args >> h;
                         settings.WindowWidth = value, settings.WindowHeight = h;
                     } else if (key == "fullscreen") settings.Fullscreen = value != 0;
-                    else if (key == "widescreen") settings.Widescreen = value != 0;
+                    else if (key == "widescreen") settings.Aspect = value != 0 ? 1 : 0;
+                    else if (key == "aspect") settings.Aspect = std::clamp(value, 0, 3);
+                    // Picture settings in percent (gamma in hundredths), filter 0-3, fxaa 0/1.
+                    else if (key == "brightness") settings.Brightness = std::clamp(value / 100.0f, -0.5f, 0.5f);
+                    else if (key == "contrast") settings.Contrast = std::clamp(value / 100.0f, 0.5f, 1.5f);
+                    else if (key == "saturation") settings.Saturation = std::clamp(value / 100.0f, 0.0f, 2.0f);
+                    else if (key == "gamma") settings.Gamma = std::clamp(value / 100.0f, 0.5f, 2.0f);
+                    else if (key == "color_filter") settings.ColorFilter = std::clamp(value, 0, 3);
+                    else if (key == "fxaa") settings.Fxaa = value != 0;
                     else if (key == "filter") settings.TextureFilter = value;
                     else if (key == "packs") settings.CustomTextures = value != 0;
                     else if (key == "vsync") settings.Vsync = value != 0;
@@ -1303,6 +1742,19 @@ int main(int argc, char** argv) {
         const auto frameTime = std::chrono::nanoseconds(16'713'000);  // 59.83 Hz
         auto nextFrame = clock::now();
         bool audioPaused = false;
+        bool windowFocused = true;  // the window is in front (focus pause / mute)
+        bool cursorHidden = false;  // hidden while a controller is in use
+        auto showCursor = [&](bool show) {
+            if (show == !cursorHidden) return;
+            cursorHidden = !show;
+            SDL_ShowCursor(show ? SDL_ENABLE : SDL_DISABLE);
+            // ImGui shows it again every frame unless told not to touch it.
+            if (menuReady) {
+                auto& io = ImGui::GetIO();
+                if (show) io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
+                else io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+            }
+        };
         if (menuReady && !fs::exists(settingsPath)) {
             menu.Notify("Esc or the controller's Guide button (or Back+Start) opens the menu");
             albw::SaveSettings(settings, settingsPath);
@@ -1319,10 +1771,18 @@ int main(int argc, char** argv) {
             while (SDL_PollEvent(&ev)) {
                 // The HUD's button letters follow the device in use.
                 if (ev.type == SDL_CONTROLLERBUTTONDOWN ||
-                    (ev.type == SDL_CONTROLLERAXISMOTION && std::abs(ev.caxis.value) > 16000))
+                    (ev.type == SDL_CONTROLLERAXISMOTION && std::abs(ev.caxis.value) > 16000)) {
                     layout.PadButtonLetters = true;
-                else if (ev.type == SDL_KEYDOWN)
+                    if (settings.HideCursor) showCursor(false);
+                } else if (ev.type == SDL_KEYDOWN) {
                     layout.PadButtonLetters = false;
+                } else if (ev.type == SDL_MOUSEMOTION && ev.motion.which != SDL_TOUCH_MOUSEID) {
+                    showCursor(true);
+                }
+                if (ev.type == SDL_WINDOWEVENT) {
+                    if (ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) windowFocused = false;
+                    else if (ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) windowFocused = true;
+                }
                 if (menuReady && menu.ProcessEvent(ev)) continue;
                 if (menuReady) ImGui_ImplSDL2_ProcessEvent(&ev);
                 switch (ev.type) {
@@ -1383,7 +1843,11 @@ int main(int argc, char** argv) {
             if (wasOpen && !menu.IsOpen()) holdGameUntilReleased = true;
             pushLayout();
 
-            const bool menuPaused = menuReady && menu.IsOpen() && settings.PauseInMenu;
+            if (!settings.HideCursor) showCursor(true);
+            // In the background (another window in front): paused if the
+            // player asked for that.
+            const bool focusPaused = settings.PauseUnfocused && !windowFocused && !control;
+            const bool menuPaused = (menuReady && menu.IsOpen() && settings.PauseInMenu) || focusPaused;
             const bool paused = menuPaused || pauseHold;
             // The port's menu silences the game; the pause menu keeps its
             // music and makes its sounds.
@@ -1446,6 +1910,15 @@ int main(int argc, char** argv) {
                     statSumMs = statWorstMs = 0;
                     statUnderruns = 0;
                 }
+                // Where the player is, every 30 s: a bug report's log says
+                // where things went wrong.
+                if (statFrames % 1800 == 0 && layout.Player.Valid) {
+                    const auto& p = layout.Player;
+                    const char* place = albw::CourseName(p.Course);
+                    std::fprintf(stderr, "[where] %s (course %d, stage %d)%s", *place ? place : "somewhere", p.Course,
+                                 p.Stage, p.PositionValid ? "" : "\n");
+                    if (p.PositionValid) std::fprintf(stderr, " at %.0f, %.0f\n", p.PosX, p.PosZ);
+                }
                 ++fpsFrames;
                 const double since = std::chrono::duration<double>(clock::now() - fpsStart).count();
                 if (since >= 0.5) {
@@ -1457,7 +1930,8 @@ int main(int argc, char** argv) {
             followGame();
             {
                 auto samples = takeAudio();
-                const int volume = settings.Mute ? 0 : settings.Volume;
+                const bool background = settings.MuteUnfocused && !windowFocused && !control;
+                const int volume = settings.Mute || background ? 0 : settings.Volume;
                 if (volume < 100)
                     for (auto& s : samples) s = static_cast<int16_t>(s * volume / 100);
                 // The menu's sounds (and its music fading out) over the game's.

@@ -43,6 +43,21 @@ struct ScreenRect {
     float Radius = 0, Softness = 1.5f;
 };
 
+// The player's picture settings, for the 3DS screens (the port's HUD art
+// gets the colour-vision filter only, so it stays like the frames around it):
+// brightness -0.5..0.5 (0), contrast 0.5..1.5 (1), saturation 0..2 (1), gamma
+// 0.5..2 (1); a colour-vision filter that moves the colours a red-, green-
+// or blue-weak eye confuses into ones it tells apart (0 off, 1 protan,
+// 2 deutan, 3 tritan); FXAA on the top screen (smooths jagged edges).
+struct PictureSettings {
+    float Brightness = 0, Contrast = 1, Saturation = 1, Gamma = 1;
+    int ColorFilter = 0;
+    bool Fxaa = false;
+    bool Neutral() const {
+        return Brightness == 0 && Contrast == 1 && Saturation == 1 && Gamma == 1 && ColorFilter == 0;
+    }
+};
+
 // ScreenQuad::Screen for the port's own art (Gpu::SetUiAtlas).
 inline constexpr int kUiAtlas = 3;
 
@@ -72,6 +87,7 @@ struct ScreenLayout {
     // Optional look for the top screen (0 off .. 1): more contrast and colour
     // and a soft vignette.  The game's own lighting is unchanged.
     float Enhance = 0;
+    PictureSettings Picture;  // brightness, colour filter, FXAA (see PictureSettings)
 };
 
 // A native window for a hardware backend.
@@ -182,6 +198,16 @@ void StartEmulatorLog(const std::string& userDir);
 // reference harness, slow.  The Vulkan path comes later.
 std::unique_ptr<Gpu> CreateSoftwareGpu(Oot3dNativeGame::NativeA32Memory& memory,
                                        const GpuConfig& config);
+
+// The Vulkan devices (graphics cards) in the order Vulkan lists them, and
+// which to use: the one named `preferred` if it's there, else the first
+// dedicated card, else the first.  Empty when Vulkan isn't available.
+struct VulkanDevice {
+    std::string Name;
+    bool Discrete = false;
+};
+std::vector<VulkanDevice> ListVulkanDevices();
+uint32_t PickVulkanDevice(const std::vector<VulkanDevice>& devices, const std::string& preferred);
 
 // Azahar's RasterizerVulkan, presented to `window`.  Throws on failure.
 std::unique_ptr<Gpu> CreateVulkanGpu(Oot3dNativeGame::NativeA32Memory& memory, const GpuConfig& config,

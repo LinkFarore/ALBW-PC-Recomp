@@ -127,6 +127,11 @@ std::string UiAtlas::Build(RomFsPatcher& romfs, const UiArtList& list) {
         keys.push_back(key);
         images.push_back(std::move(image));
     }
+    for (const auto& [key, image] : list.Drawn) {
+        if (image.Empty()) continue;
+        keys.push_back(key);
+        images.push_back(image);
+    }
     // The port's lettering: Latin letters with the accents the European
     // languages use, and a little punctuation.
     std::u32string codes;

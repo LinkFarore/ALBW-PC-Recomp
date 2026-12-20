@@ -4,13 +4,14 @@
 // RegionInfo::PerspectiveCameraVtable; it keeps its aspect ratio (5:3 for the top
 // screen) at +0xAC and a "projection changed" flag at +0x04 (both set by the
 // game's SetPerspective, 0x0049840C, and the constructor, 0x00498564).  The
-// port finds those objects in the game's heap and changes 5:3 to 16:9, so
+// port finds those objects in the game's heap and changes 5:3 to the shape
+// chosen (16:9, 16:10 or the window's: ViewAspect), so
 // the projection (and the game's own culling) take in a wider view.  The
 // picture is still drawn into the 3DS's 400x240 buffer, a little squeezed,
 // and the presenter shows that buffer 16:9 (LayoutState::TopStretch), so the
 // scene comes out with the right proportions and more of it at the sides.
 // The 2D HUD drawn by the game into the same buffer is stretched by the same
-// 6.7%.
+// factor (at most 6.7%).
 #pragma once
 
 #include <cstdint>
@@ -55,5 +56,10 @@ private:
     int mLogs = 0;
     std::vector<uint32_t> mCameras, mFound;
 };
+
+// The 3D view's aspect for the Aspect setting (Settings::Aspect: 0 the 3DS's
+// 5:3, which is 0 here; 1 16:9; 2 16:10; 3 the window's own, between them,
+// when the top screen fills the window).
+float ViewAspect(int setting, bool fillWindow, int width, int height);
 
 }  // namespace albw

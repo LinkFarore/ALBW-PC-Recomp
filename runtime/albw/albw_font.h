@@ -39,15 +39,34 @@ struct FontReplacement {
 
 enum class TextFont { Game = 0, RocknRollOne = 1, ReggaeOne = 2 };
 
+// The game's button icons in its text (U+E000..E005: A B X Y as discs, L R
+// as rounded squares) redrawn as the player's own buttons, in the same
+// style (a ring and its symbol in the text's colour, the middle in the
+// outline's).  Kind Round or Rect; the symbol is Label's letters or a
+// PlayStation mark.
+struct ButtonIcon {
+    enum class Shape { Round, Rect } Kind = Shape::Round;
+    enum class Mark { None, Cross, Circle, Triangle, Square } Symbol = Mark::None;
+    std::string Label;  // when Symbol is None: "A", "LB", "K", "Spc" ...
+};
+struct ButtonIcons {
+    bool Use = false;  // false: the game's own icons
+    ButtonIcon Icons[6];
+};
+
 // The game's fonts from the RomFS (`regionFolder`: US, EU...) redrawn: the
 // text font in `font`, the Hylian script's letters enlarged with clean edges.
 // Empty Sheets and a reason in `report` when it can't be done.
+// `font` Game keeps the game's letters (enlarged with clean edges, so the
+// redrawn icons match them); the icons are redrawn when `icons.Use`.
 FontReplacement BuildFontReplacement(RomFsPatcher& romfs, const std::string& regionFolder, TextFont font,
-                                     std::string* report);
+                                     std::string* report, const ButtonIcons& icons = {});
 
 // One font from its BFFNT bytes (ttf null: every letter the game's own, enlarged).
+// `keepPixels` (no ttf): the game's letters as they are, only larger.
 FontReplacement BuildFontReplacementFromBffnt(const std::vector<uint8_t>& bffnt, const unsigned char* ttf,
-                                              std::string* report);
+                                              std::string* report, const ButtonIcons& icons = {},
+                                              bool keepPixels = false);
 
 // The port's own lettering (pause menu, HUD labels): letters of RocknRoll
 // One (TextFont::RocknRollOne) or Reggae One drawn white inside a dark

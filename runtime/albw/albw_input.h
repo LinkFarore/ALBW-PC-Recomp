@@ -26,6 +26,7 @@ enum class Action : int {
     Bell,
     MapZoom,      // the map's zoom button
     NextLayout, Enhance, Fullscreen, QuickSave, QuickLoad,
+    Walk,         // hold: the Circle Pad at the walking speed (keyboards have no half-tilt)
     Count
 };
 constexpr int kActionCount = static_cast<int>(Action::Count);
@@ -46,6 +47,8 @@ InputBindings DefaultBindings();
 // Which actions are held now.  `chord` adds the controller's Back+Start
 // combination as Menu (and keeps it from reaching the game).
 ActionSet HeldActions(const InputBindings& bindings, const Uint8* keys, SDL_GameController* pad);
+// How far a trigger is pressed before it counts as held (percent, 10-90).
+void SetTriggerPoint(int percent);
 
 // Names for the menu ("K", "Left Shoulder" ...).
 std::string KeyName(int scancode);

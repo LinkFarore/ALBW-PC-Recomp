@@ -21,6 +21,7 @@
 
 #include "albw_sound.h"
 #include "albw_context.h"
+#include "albw_dungeon_map.h"
 #include "albw_game_state.h"
 #include "albw_input.h"
 #include "albw_ui_draw.h"
@@ -70,6 +71,8 @@ public:
     };
     void SetHooks(Hooks hooks) { mHooks = std::move(hooks); }
     void SetText(const GameText* text) { mText = text; }
+    // The dungeons' floor maps for the Map page (their pictures in the atlas).
+    void SetDungeonMaps(const DungeonMaps* maps) { mDungeonMaps = maps; }
 
     bool IsOpen() const { return mOpen; }
     PausePage Page() const { return mPage; }
@@ -123,6 +126,10 @@ private:
     void DrawItems(UiPainter& p, const PlayerState& player) const;
     void DrawCollection(UiPainter& p, const PlayerState& player) const;
     void DrawMap(UiPainter& p, const PlayerState& player) const;
+    void DrawDungeon(UiPainter& p, const PlayerState& player) const;
+    // The dungeon Link is in, if its map can be shown; and its floors.
+    const DungeonMapArt* Dungeon() const;
+    void ShowFloor(int index);
     void DrawSaves(UiPainter& p) const;
     struct Card {
         const char* Icon = nullptr;  // null: "?" (not had)
@@ -159,7 +166,13 @@ private:
     } mConfirm;
     // The Map page: which world (0 Hyrule, 1 Lorule), the zoom (and the one
     // it eases to), the middle of the view in the map's pixels (0..512).
+    // 2: the dungeon Link is in, one floor at a time (mFloor: an index into
+    // its floors, top first; the one before for the fade).
     int mMapWorld = 0;
+    const DungeonMaps* mDungeonMaps = nullptr;
+    DungeonState mDungeon;  // read when the menu opens (the game is held)
+    int mFloor = 0, mFloorFrom = 0;
+    double mFloorTime = -10;
     float mMapZoom = 1, mMapZoomTarget = 1;
     float mMapX = 256, mMapY = 256;
     // The game's own pause (from "Quit to title"): its buttons are the game's.
@@ -177,8 +190,8 @@ private:
     // Where things were drawn last (design units), for the mouse.
     struct Hit {
         Box Area;
-        int Kind = 0;   // 1 a tab, 2 a cursor element, 3 a prompt, 4 a confirm choice
-        int Value = 0;  // the page, element, action or choice
+        int Kind = 0;   // 1 a tab, 2 a cursor element, 3 a prompt, 4 a confirm choice, 5 a dungeon floor
+        int Value = 0;  // the page, element, action, choice or floor
     };
     mutable std::vector<Hit> mHits;
     // Design units to window pixels, set for each Draw.

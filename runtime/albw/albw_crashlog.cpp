@@ -25,11 +25,14 @@ namespace {
 // CRT file descriptors: the original console (stderr) and the log file.
 int gConsoleFd = -1;
 int gLogFd = -1;
+int gSessionFd = -1;  // the same text in logs/albw_<date-time>.log
 volatile LONG gTeeRunning = 0;  // the thread copying the redirected stdout/stderr to both
+std::wstring gLogName = L"albw.log";  // for the crash box
 
 void WriteBoth(const char* data, unsigned size) {
     if (gConsoleFd >= 0) _write(gConsoleFd, data, size);
     if (gLogFd >= 0) _write(gLogFd, data, size);
+    if (gSessionFd >= 0) _write(gSessionFd, data, size);
 }
 
 void Logf(const char* format, ...) {
@@ -89,17 +92,18 @@ LONG WINAPI OnCrash(EXCEPTION_POINTERS* info) {
         if (!context.Rip) break;
     }
     if (gLogFd >= 0) _commit(gLogFd);
-    if (!std::getenv("ALBW_NO_CRASH_DIALOG"))
-        MessageBoxA(nullptr,
-                "A Link Between Worlds crashed.\n\nalbw.log, next to albw.exe, says where. "
-                "Please send it along with what you were doing.",
-                "A Link Between Worlds", MB_OK | MB_ICONERROR);
+    if (gSessionFd >= 0) _commit(gSessionFd);
+    if (!std::getenv("ALBW_NO_CRASH_DIALOG")) {
+        const std::wstring text = L"A Link Between Worlds crashed.\n\nThe log says where:\n" + gLogName +
+                                  L"\n\nPlease send it along with what you were doing.";
+        MessageBoxW(nullptr, text.c_str(), L"A Link Between Worlds", MB_OK | MB_ICONERROR);
+    }
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
 }  // namespace
 
-void StartLogFile(const std::filesystem::path& path) {
+void StartLogFile(const std::filesystem::path& path, const std::filesystem::path& session) {
     // Keep the previous run's log (a crash report is in it when the player
     // starts again to see what happened).  A log that can't be moved aside
     // or opened is still in use (another copy of the game is running): this
@@ -127,6 +131,12 @@ void StartLogFile(const std::filesystem::path& path) {
         gLogFd = open(own);
     }
     if (gLogFd < 0) return;
+    gLogName = path.wstring();
+    if (!session.empty()) {
+        std::error_code e;
+        std::filesystem::create_directories(session.parent_path(), e);
+        gSessionFd = open(session);
+    }
     std::fflush(stdout);
     std::fflush(stderr);
     // A Windows (GUI) program started from Explorer has no stdout/stderr at
@@ -163,6 +173,7 @@ void OnAbort(int) {
         Logf("[crash]   #%02u %s\n", unsigned(i), where);
     }
     if (gLogFd >= 0) _commit(gLogFd);
+    if (gSessionFd >= 0) _commit(gSessionFd);
     _exit(3);
 }
 
@@ -178,8 +189,14 @@ void InstallCrashHandler() {
         if (gTeeRunning) {
             std::fflush(stdout);
             std::fflush(stderr);
-            _close(_fileno(stdout));
-            _close(_fileno(stderr));
+            // The pipe's write ends are let go (onto NUL, not closed: a
+            // destructor's open() could otherwise get these numbers).
+            const int nul = _open("NUL", _O_WRONLY);
+            if (nul >= 0) {
+                _dup2(nul, _fileno(stdout));
+                _dup2(nul, _fileno(stderr));
+                _close(nul);
+            }
             for (int i = 0; i < 50 && gTeeRunning; ++i) Sleep(10);  // at most half a second
         }
         Logf("[exit] the game closed normally\n");
@@ -190,9 +207,158 @@ void InstallCrashHandler() {
 
 #else
 
+#include <execinfo.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <thread>
+
 namespace albw {
-void StartLogFile(const std::filesystem::path&) {}
-void InstallCrashHandler() {}
+
+namespace {
+int gConsoleFd = -1;
+int gLogFd = -1;
+int gSessionFd = -1;  // the same text in logs/albw_<date-time>.log
+int gPipeRead = -1;   // the copying thread's end (drained by the crash handler)
+std::atomic<bool> gTeeRunning{false};
+
+void WriteAll(int fd, const char* data, size_t size) {
+    while (fd >= 0 && size > 0) {
+        const ssize_t n = ::write(fd, data, size);
+        if (n <= 0) return;
+        data += n;
+        size -= size_t(n);
+    }
+}
+
+void OnSignal(int sig) {
+    // What's still in the pipe first (the copying thread dies with _exit).
+    if (gPipeRead >= 0) {
+        fcntl(gPipeRead, F_SETFL, fcntl(gPipeRead, F_GETFL) | O_NONBLOCK);
+        char buffer[4096];
+        ssize_t got = 0;
+        while ((got = ::read(gPipeRead, buffer, sizeof buffer)) > 0) {
+            WriteAll(gLogFd, buffer, size_t(got));
+            WriteAll(gSessionFd, buffer, size_t(got));
+            WriteAll(gConsoleFd, buffer, size_t(got));
+        }
+    }
+    char line[96];
+    const int n = std::snprintf(line, sizeof line, "\n[crash] the game stopped on signal %d (%s)\n", sig,
+                                sig == SIGSEGV ? "a bad memory access" : sig == SIGABRT ? "abort" : "fault");
+    WriteAll(gLogFd, line, size_t(n));
+    WriteAll(gSessionFd, line, size_t(n));
+    WriteAll(gConsoleFd, line, size_t(n));
+    void* frames[48];
+    const int count = backtrace(frames, 48);
+    if (gLogFd >= 0) backtrace_symbols_fd(frames, count, gLogFd);
+    if (gSessionFd >= 0) backtrace_symbols_fd(frames, count, gSessionFd);
+    if (gLogFd >= 0) fsync(gLogFd);
+    if (gSessionFd >= 0) fsync(gSessionFd);
+    _exit(3);
+}
+}  // namespace
+
+// Linux: the same as on Windows, without a console question: the terminal
+// (if any) still gets everything, through a copying thread.
+void StartLogFile(const std::filesystem::path& path, const std::filesystem::path& session) {
+    // stdin/stdout/stderr closed at start: hold 0-2 so the log's number isn't one of them.
+    for (int fd = ::open("/dev/null", O_RDWR); fd >= 0 && fd <= 2; fd = ::open("/dev/null", O_RDWR)) {}
+    std::error_code ec;
+    auto previous = path;
+    previous.replace_extension(".previous" + path.extension().string());
+    if (std::filesystem::exists(path, ec)) std::filesystem::rename(path, previous, ec);
+    gLogFd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (gLogFd < 0) return;
+    if (!session.empty()) {
+        std::filesystem::create_directories(session.parent_path(), ec);
+        gSessionFd = ::open(session.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    }
+    std::signal(SIGPIPE, SIG_IGN);  // a closed terminal mustn't stop the game
+    std::fflush(stdout);
+    std::fflush(stderr);
+    gConsoleFd = ::fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3);
+    int fds[2];
+    // Close-on-exec: programs the game starts (the file manager) don't keep the pipe.
+    if (::pipe2(fds, O_CLOEXEC) != 0) return;
+    gPipeRead = fds[0];
+    ::dup2(fds[1], STDERR_FILENO);
+    ::dup2(fds[1], STDOUT_FILENO);
+    ::close(fds[1]);
+    setvbuf(stderr, nullptr, _IONBF, 0);
+    setvbuf(stdout, nullptr, _IOLBF, 4096);
+    gTeeRunning = true;
+    std::thread([readFd = fds[0]] {
+        char buffer[4096];
+        ssize_t n = 0;
+        while ((n = ::read(readFd, buffer, sizeof buffer)) > 0) {
+            WriteAll(gLogFd, buffer, size_t(n));
+            WriteAll(gSessionFd, buffer, size_t(n));
+            WriteAll(gConsoleFd, buffer, size_t(n));
+        }
+        gTeeRunning = false;
+    }).detach();
+}
+
+void InstallCrashHandler() {
+    if (gConsoleFd < 0) gConsoleFd = ::dup(STDERR_FILENO);
+    {
+        void* warm[2];
+        backtrace(warm, 2);  // loads what it needs now, not inside the handler
+    }
+    for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) std::signal(sig, OnSignal);
+    std::atexit([] {
+        if (gTeeRunning) {
+            std::fflush(stdout);
+            std::fflush(stderr);
+            // Onto /dev/null rather than closed (see the Windows version).
+            const int null = ::open("/dev/null", O_WRONLY | O_CLOEXEC);
+            if (null >= 0) {
+                ::dup2(null, STDOUT_FILENO);
+                ::dup2(null, STDERR_FILENO);
+                ::close(null);
+            }
+            for (int i = 0; i < 50 && gTeeRunning; ++i) usleep(10000);
+        }
+        static const char kLine[] = "[exit] the game closed normally\n";
+        WriteAll(gLogFd, kLine, sizeof kLine - 1);
+        WriteAll(gSessionFd, kLine, sizeof kLine - 1);
+    });
+}
+
 }  // namespace albw
 
 #endif
+
+#include <algorithm>
+#include <chrono>
+#include <ctime>
+#include <vector>
+
+namespace albw {
+
+std::filesystem::path SessionLogPath(const std::filesystem::path& folder) {
+    const std::time_t now = std::time(nullptr);
+    char stamp[32] = "unknown";
+    if (const std::tm* local = std::localtime(&now)) std::strftime(stamp, sizeof stamp, "%Y-%m-%d_%H-%M-%S", local);
+    return folder / (std::string("albw_") + stamp + ".log");
+}
+
+void PruneSessionLogs(const std::filesystem::path& folder, size_t keep) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    std::vector<fs::path> logs;
+    for (const auto& entry : fs::directory_iterator(folder, ec))
+        if (entry.is_regular_file(ec) && entry.path().extension() == ".log" &&
+            entry.path().filename().string().rfind("albw_", 0) == 0)
+            logs.push_back(entry.path());
+    std::sort(logs.begin(), logs.end());  // the names sort by time
+    while (logs.size() > keep) {
+        fs::remove(logs.front(), ec);
+        logs.erase(logs.begin());
+    }
+}
+
+}  // namespace albw
