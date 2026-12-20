@@ -5,29 +5,31 @@
 <p align="center">
   <a href="https://github.com/LinkFarore/ALBW-PC-Recomp/releases/latest"><img src="https://img.shields.io/github/v/release/LinkFarore/ALBW-PC-Recomp?label=download&color=4cc38a" alt="Latest release"></a>
   <a href="https://github.com/LinkFarore/ALBW-PC-Recomp/releases"><img src="https://img.shields.io/github/downloads/LinkFarore/ALBW-PC-Recomp/total?color=ecc45c" alt="Downloads"></a>
-  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-6f42c1" alt="Windows 10/11 x64">
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20x64-6f42c1" alt="Windows and Linux x64">
   <img src="https://img.shields.io/badge/graphics-Vulkan-ac162c" alt="Vulkan">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-lightgrey" alt="GPL-3.0"></a>
 </p>
 
 **ALBW PC Recomp** is a native PC version of *The Legend of Zelda: A Link Between
-Worlds*, made by **statically recompiling** the 3DS game's code into C++ and running it
-on PC. There's no emulator in the loop: the game itself runs as a Windows program, with
-a Vulkan renderer, any resolution, controllers, and a layout redesigned for **one
-screen**.
+Worlds*. The 3DS game's code has been **statically recompiled** into C++, so the game
+itself runs as a Windows or Linux program: no emulator in the loop. It has a Vulkan
+renderer, any resolution, widescreen and controllers, and it's **redesigned for one
+screen**: everything the touch screen did is drawn into a single picture, from the game's
+own art.
 
 > **You need your own copy of the game.** This repository contains no game code or
 > assets, and the download is the program only: the game's graphics, sound, text and
 > models come from your own decrypted dump of the game, which it reads on first start.
 
 <p align="center">
-  <img src="docs/images/after-field.png" alt="Playing on PC: widescreen, single-screen HUD" width="900">
+  <img src="docs/images/after-field.png" alt="Playing on PC: one widescreen picture with the HUD drawn from the game's art" width="900">
 </p>
 
 ## Contents
 
+- [3DS and PC side by side](#3ds-and-pc-side-by-side)
+- [The pause menu](#the-pause-menu)
 - [Features](#features)
-- [One screen instead of two](#one-screen-instead-of-two)
 - [Getting started](#getting-started)
 - [Controls](#controls)
 - [Texture packs](#texture-packs)
@@ -36,48 +38,116 @@ screen**.
 - [Credits](#credits)
 - [Legal](#legal)
 
+## 3DS and PC side by side
+
+The left column is the game as the 3DS shows it, with both screens. The right is
+the same moment on PC. Every PC shot is at 1920×1080.
+
+<table>
+  <tr>
+    <th width="34%">3DS</th>
+    <th width="66%">PC</th>
+  </tr>
+  <tr>
+    <td><img src="docs/images/before-field.png" alt="The 3DS: two screens"></td>
+    <td><img src="docs/images/after-field.png" alt="PC: one widescreen picture with a HUD"></td>
+  </tr>
+  <tr>
+    <td colspan="2"><b>In the field.</b> The top screen fills a 16:9 window and shows more of
+    Hyrule at the sides. The touch screen's item buttons, rupees and map become a HUD
+    around the edges: the X/Y/B buttons sit where the 3DS buttons are, the minimap is
+    the game's own map picture with Link on it, and the rupee counter uses the game's
+    own digits. Pieces fade in and out when the game shows or hides them.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/before-title.jpg" alt="The 3DS title screen"></td>
+    <td><img src="docs/images/after-title.jpg" alt="PC title screen"></td>
+  </tr>
+  <tr>
+    <td colspan="2"><b>The title screen.</b> The game's "Press A" moves from the touch screen
+    to a plate under the logo, showing <i>your</i> button: a key, or your controller's
+    button. The A, B, X, Y, L and R icons in the game's own text work the same way
+    (Xbox and Nintendo letters, or PlayStation's ✕ ○ □ △).</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/before-files.jpg" alt="The 3DS file select"></td>
+    <td><img src="docs/images/after-files.jpg" alt="PC file select"></td>
+  </tr>
+  <tr>
+    <td colspan="2"><b>Choosing a file.</b> The file list comes up as a panel over the picture,
+    with the top screen's details of the file below it. The story told over paintings
+    at the title gets its words as captions.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/before-items.jpg" alt="The 3DS Items screen"></td>
+    <td><img src="docs/images/menu-items.png" alt="PC pause menu: Items"></td>
+  </tr>
+  <tr>
+    <td colspan="2"><b>Items.</b> On the 3DS you drag items onto X and Y on the touch screen.
+    On PC, Start opens a pause menu drawn from the game's own art: pick an item and press
+    X or Y to equip it. Its description is the game's own text.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/before-dungeon.jpg" alt="The 3DS in a dungeon"></td>
+    <td><img src="docs/images/after-dungeon.jpg" alt="PC in a dungeon"></td>
+  </tr>
+  <tr>
+    <td colspan="2"><b>In a dungeon.</b> The minimap shows the floor Link is on, drawn from the
+    game's own floor pictures on the touch screen's stone panel. Rooms you haven't been to
+    stay dark, and the stairs, the entrance and Link are marked, as on the 3DS.</td>
+  </tr>
+</table>
+
+## The pause menu
+
+Start opens it; L and R change pages. The game's music plays on and its menu sounds
+play. Everything works with a controller, the keyboard or the mouse, and the button
+prompts show your own buttons.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/pause-gear.jpg" alt="Gear: equipment, pendants, treasures"></td>
+    <td width="50%"><img src="docs/images/pause-map.jpg" alt="Map of Hyrule"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Gear</b>: your equipment, pendants and collections, with the game's descriptions.</sub></td>
+    <td align="center"><sub><b>Map</b>: Hyrule and Lorule from the game's own maps, zoomable, Link where he is.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/pause-dungeon-map.jpg" alt="Dungeon map with floors"></td>
+    <td><img src="docs/images/pause-saves.jpg" alt="Quick saves"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Dungeon map</b>: every floor (up and down to change), the rooms you've seen, your keys.</sub></td>
+    <td align="center"><sub><b>Saves</b>: three quick-save slots with where, when, hearts and rupees.</sub></td>
+  </tr>
+</table>
+
 ## Features
 
 | | |
 |---|---|
 | **Native code** | All ~26,000 functions of the game recompiled ahead of time to C++. |
-| **One screen** | The top screen fills the window; the touch screen's buttons, rupees and map become a HUD drawn from the game's own art, and its menus slide in beside the picture. |
-| **Picture** | Brightness, contrast, colour and gamma, colour-vision filters and FXAA. |
-| **Pause menu** | Start opens Items, Gear, the maps of Hyrule, Lorule and the dungeon you're in, and quick saves on one screen, with the game's own sounds and its music playing on. |
-| **Widescreen** | A 16:9 3D view (or 16:10, or the window's own shape) that fills the screen: at 16:9 you see more of Hyrule at the sides instead of black bars. |
-| **Any resolution** | Window any size, borderless or exclusive fullscreen, 3D drawn to match your screen (up to 10× the 3DS). |
-| **Controllers** | Xbox, PlayStation and other controllers through SDL; every button rebindable. |
-| **Windows and Linux** | A Windows zip and a native Linux build (x86-64, Vulkan) from the same source. |
+| **One screen** | The touch screen becomes a HUD and a pause menu drawn from the game's own art. The title, file select and the opening story fit on one screen too. Tab shows the whole touch screen beside the picture whenever you want it. |
+| **Pause menu** | Items, Gear, the maps of Hyrule, Lorule and the dungeon you're in, and quick saves, with the game's sounds and music. |
+| **Your buttons** | The game's button icons, in its text and on the title, show the keys or controller buttons you actually press. |
+| **Widescreen** | A 16:9 view that shows more at the sides, or 16:10 to fill a Steam Deck, or the window's own shape. The 3DS's 5:3 is there too. |
+| **Any resolution** | Any window size, borderless or exclusive fullscreen, 3D drawn to match your screen (up to 10× the 3DS). Laptops use their dedicated graphics card. |
+| **Colour and light** | Brightness, contrast, colour and gamma, colour-vision filters (red-, green- or blue-weak) and FXAA. |
+| **HUD your way** | Hide the hearts, energy gauge, rupees or item buttons, one by one. Size and opacity for the minimap. |
+| **Controllers** | Xbox, PlayStation, Switch and other controllers through SDL. Every button can be changed, and there's a Walk key, a stick dead zone and a trigger press point. |
 | **No touch screen needed** | Mouse, a controller pointer on the right stick, and one-button shortcuts for everything the stylus did. |
-| **In-game menu** | Display, graphics, HUD, texture packs, audio, controls and save states. |
+| **Your saves** | The game's own save files: bring them from your 3DS. Each start keeps a backup, and a damaged save is put back from it by itself. |
+| **Save states** | Three slots, plus quick save and load. |
 | **Texture packs** | Azahar/Citra packs work as they are; dump the game's textures to make your own. |
-| **Save states** | Three slots, plus quick save/load. |
-| **Your saves** | Uses the game's own save files: bring them from your 3DS. A damaged save is put back from a backup by itself. |
-| **RecompLauncher** | Set up and started from [RecompLauncher](https://recomplauncher.com) with your dump. |
+| **Every version** | USA, Europe, Japan and Korea from one download, in every language the game has. |
+| **Windows and Linux** | A Windows zip and a native Linux build (x86-64, Vulkan) from the same source. Works with [RecompLauncher](https://recomplauncher.com). |
 
-## One screen instead of two
-
-<table>
-  <tr>
-    <th>3DS (two screens)</th>
-    <th>PC</th>
-  </tr>
-  <tr>
-    <td><img src="docs/images/before-field.png" alt="The 3DS layout: two screens stacked"></td>
-    <td><img src="docs/images/after-field.png" alt="The PC layout: one widescreen picture with a HUD"></td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center"><sub>The same moment. The X/Y/B buttons, rupees and map come from the touch screen.</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/menu-items.png" alt="The Items menu beside the picture"></td>
-    <td><img src="docs/images/port-menu.png" alt="The port's settings menu"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Menus that live on the touch screen slide in beside the picture.</sub></td>
-    <td align="center"><sub>The in-game menu (Esc, or Guide / Back+Start on a controller).</sub></td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/images/port-menu.png" alt="The PC menu (Esc): display, graphics, HUD, controls and more" width="700"><br>
+  <sub>The PC menu (Esc, or Guide / Back+Start on a controller): display, graphics, HUD,
+  texture packs, audio, controls and save states.</sub>
+</p>
 
 ## Getting started
 
@@ -92,8 +162,9 @@ screen**.
    folder. Without `SaveCommon.bin` the game starts fresh. Each start keeps a copy of
    the `save` folder in `save-backups`.
 
-**Requirements:** Windows 10 or 11 (64-bit) and a graphics card with Vulkan 1.1 (most
-cards from 2016 on).
+**Requirements:** Windows 10 or 11 (64-bit), or a 64-bit Linux with glibc 2.38 or newer
+(Ubuntu 24.04, Fedora 39 and later), and a graphics card with Vulkan 1.1
+(most cards from 2016 on).
 
 **Versions and languages:** the program works out which version your dump is and uses
 that. The USA version has English, French and Spanish; the European version English,
