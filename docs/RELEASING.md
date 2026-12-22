@@ -56,6 +56,10 @@ themselves once the repository has them.
    - Notes: paste the CHANGELOG section, then the "Getting started" steps, and a line
      saying that the game files aren't included and you need your own dump.
    - Drag the zip into *Attach binaries*. Tick *Set as the latest release*. Publish.
+5. Check `.recomp.json` (read daily by [recomp.fyi](https://recomp.fyi), spec at
+   https://recomp.fyi/spec) still says what's true: `status` (`released`; `paused` if
+   work stops, `complete` when no more work is planned), `targets`, `help`, `notes`.
+   Leave out `version`: the board reads it from the latest release.
 
 The in-game updater (0.9.1 and later) reads the **latest** release: its tag must look
 like `v1.2.3` (higher than the running version) and it must have an attached file whose

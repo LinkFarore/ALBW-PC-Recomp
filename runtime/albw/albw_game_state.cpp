@@ -125,6 +125,7 @@ EquipResult EquipItem(Oot3dNativeGame::NativeA32Memory& memory, Item item, bool 
     if (item >= Item::Count || item == Item::Sword || item == Item::Shield || item == Item::Bell ||
         player.Levels[size_t(item)] == kNotOwned)
         return EquipResult::NotUsable;
+    if (onX && !player.HasX()) return EquipResult::NeedsPouch;
     const uint32_t data = player.DataAddress;
     // Each record starts with the player data's address and the button's
     // number (1 Y, 2 X) before the item: check both before writing.
@@ -144,8 +145,25 @@ EquipResult EquipItem(Oot3dNativeGame::NativeA32Memory& memory, Item item, bool 
         return memory.Write8(at, uint8_t(what)) && memory.Write8(at + kSlotInUse, what == Item::None ? 0 : 1);
     };
     bool ok = set(mine, item);
-    if (otherHas == item) ok = set(other, was) && ok;  // swapped
-    return ok ? (otherHas == item ? EquipResult::Swapped : EquipResult::Done) : EquipResult::Failed;
+    if (otherHas == item) {
+        // Swapped; before the pouch, X just empties (it can't hold anything).
+        const bool swap = player.HasX();
+        ok = set(other, swap ? was : Item::None) && ok;
+        return ok ? (swap ? EquipResult::Swapped : EquipResult::Done) : EquipResult::Failed;
+    }
+    return ok ? EquipResult::Done : EquipResult::Failed;
+}
+
+bool ClearXWithoutPouch(Oot3dNativeGame::NativeA32Memory& memory) {
+    const PlayerState player = ReadPlayer(memory);
+    if (!player.Valid || !player.DataAddress || player.HasX() || player.X.What == Item::None) return false;
+    const uint32_t data = player.DataAddress;
+    uint32_t owner = 0;
+    uint8_t number = 0xFF;
+    if (!memory.Read32(data + kSlotX - 5, &owner) || owner != data || !memory.Read8(data + kSlotX - 1, &number) ||
+        number != 2)
+        return false;
+    return memory.Write8(data + kSlotX, uint8_t(Item::None)) && memory.Write8(data + kSlotX + kSlotInUse, 0);
 }
 
 const char* ItemIcon(Item item, uint8_t level, BottleContents contents) {

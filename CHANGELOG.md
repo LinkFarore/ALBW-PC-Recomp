@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.8 (2026-12-21)
+
+- **The title's "Press A" prompt is centred** under the logo, in line with the copyright
+  line, and its words sit in the middle of the plate.
+- **X takes items only once you have the pouch**, as in the game: before it the pause
+  menu's X socket is dimmed, X says so, and only Y is offered. A save that got an item
+  on X too early (as the pause menu allowed) has X emptied, with a notice, when the menu
+  opens; the item stays yours.
+
 ## 0.9.7 (2026-12-20)
 
 - **Laptops use their dedicated graphics card.** With a built-in and a dedicated card,

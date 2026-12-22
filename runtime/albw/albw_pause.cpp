@@ -500,6 +500,11 @@ void PauseMenu::Equip(Item item, bool onX, PlayerState& player, Oot3dNativeGame:
         mMessage = "Couldn't change items just now.";
         mMessageTime = mNow;
         Play(MenuSound::NotAllowed);
+    } else if (r == EquipResult::NeedsPouch) {
+        // \ue002: the X button icon (the painter draws the player's).
+        Play(MenuSound::NotAllowed);
+        mMessage = "Items go on \xEE\x80\x82 once you have the pouch.";
+        mMessageTime = mNow;
     } else if (r == EquipResult::NotUsable) {
         Play(MenuSound::NotAllowed);
         mMessage = player.Levels[size_t(item)] == kNotOwned ? "You haven't got that yet." : "That can't go on a button.";
@@ -591,6 +596,11 @@ bool PauseMenu::Update(const ActionSet& pressed, ActionSet& held, float stickX, 
         mConfirm = {};
         mHeldDir = -2;  // a direction held now doesn't move the cursor
         RefreshSlots();
+        if (ClearXWithoutPouch(memory)) {
+            // \ue002: the X button icon (the painter draws the player's).
+            mMessage = "\xEE\x80\x82 was emptied: items go on it once you have the pouch.";
+            mMessageTime = now;
+        }
         const PlayerState fresh = ReadPlayer(memory);
         if (fresh.Valid) player = fresh;
         mDungeon = ReadDungeonState(memory);
@@ -886,14 +896,14 @@ void PauseMenu::Draw(UiPainter& p, float W, float H, const PlayerState& player) 
     }
     if (!mMessage.empty() && mConfirm.Kind == Confirm::What::None)
         p.Text("text", mMessage, v.X(960), v.Y(920), v.S(34), kGold, UiPainter::Align::Center);
-    DrawPrompts(p);
+    DrawPrompts(p, player);
     if (mConfirm.Kind != Confirm::What::None) DrawConfirm(p);
     p.SetOpacity(1);
     mDrawn = p.QuadsSince(start);
     mDrawnFrame = mFrame, mDrawnW = W, mDrawnH = H;
 }
 
-void PauseMenu::DrawPrompts(UiPainter& p) const {
+void PauseMenu::DrawPrompts(UiPainter& p, const PlayerState& player) const {
     const View& v = mView;
     struct Prompt {
         std::vector<Action> Buttons;
@@ -905,7 +915,10 @@ void PauseMenu::DrawPrompts(UiPainter& p) const {
         prompts.push_back({{Action::B}, "Cancel"});
     } else {
         switch (mPage) {
-        case PausePage::Items: prompts.push_back({{Action::X, Action::Y}, "Equip"}); break;
+        case PausePage::Items:
+            if (player.HasX()) prompts.push_back({{Action::X, Action::Y}, "Equip"});
+            else prompts.push_back({{Action::Y}, "Equip"});
+            break;
         case PausePage::Map:
             if (mMapWorld == 2 && Dungeon()) {
                 if (Dungeon()->Floors.size() > 1) prompts.push_back({{Action::DUp, Action::DDown}, "Floor"});
@@ -1021,8 +1034,19 @@ void PauseMenu::DrawItems(UiPainter& p, const PlayerState& player) const {
         mHits.push_back({c, 2, i});
     }
     // The equipped column: X above Y, each with the player's button.
-    auto equipped = [&](const EquippedItem& e, Action button, float cy, bool flash) {
-        Socket(p, v.X(kEquipCx), v.Y(cy), v.S(kEquipSocket), v.U, e.What != Item::None);
+    // Before the pouch the X socket is shown empty and its button dimmed:
+    // nothing goes there yet.
+    auto equipped = [&](const EquippedItem& e, Action button, float cy, bool flash, bool usable) {
+        Socket(p, v.X(kEquipCx), v.Y(cy), v.S(kEquipSocket), v.U, usable && e.What != Item::None);
+        if (!usable) {
+            // Normally empty; if the game still holds an item there (the clear
+            // couldn't be made), show it dimmed rather than hide it.
+            if (e.What != Item::None)
+                p.SpriteFit(ItemIcon(e.What, e.Level, e.Contents), v.X(kEquipCx - 48), v.Y(cy - 50), v.S(96), v.S(96),
+                            0.35f, v.S(2));
+            p.Glyph(GlyphFor(button), v.X(kEquipCx + 36), v.Y(cy - 84), v.S(48), 0.35f);
+            return;
+        }
         if (e.What != Item::None)
             p.SpriteFit(ItemIcon(e.What, e.Level, e.Contents), v.X(kEquipCx - 48), v.Y(cy - 50), v.S(96), v.S(96), 1.0f,
                         v.S(2));
@@ -1040,8 +1064,8 @@ void PauseMenu::DrawItems(UiPainter& p, const PlayerState& player) const {
                      v.S(30), a);
         }
     };
-    equipped(player.X, Action::X, kEquipXcy, mFlashX);
-    equipped(player.Y, Action::Y, kEquipYcy, !mFlashX);
+    equipped(player.X, Action::X, kEquipXcy, mFlashX, player.HasX());
+    equipped(player.Y, Action::Y, kEquipYcy, !mFlashX, true);
 
     // The card.
     const Item item = ItemOrder()[size_t(mCursor[size_t(PausePage::Items)])];
@@ -1054,9 +1078,9 @@ void PauseMenu::DrawItems(UiPainter& p, const PlayerState& player) const {
         card.Name = Message(mText, labels.Name, labels.PlainName);
         card.Body = Reflow(Message(mText, labels.Description, labels.PlainDescription));
         // \ue002 / \ue003: the X / Y button icons (the painter draws the player's).
-        if (player.X.What == item) card.Footer = "Equipped \xEE\x80\x82";
+        if (player.HasX() && player.X.What == item) card.Footer = "Equipped \xEE\x80\x82";
         else if (player.Y.What == item) card.Footer = "Equipped \xEE\x80\x83";
-        else card.Footer = "\xEE\x80\x82 \xEE\x80\x83  Equip";
+        else card.Footer = player.HasX() ? "\xEE\x80\x82 \xEE\x80\x83  Equip" : "\xEE\x80\x83  Equip";
     }
     DrawCard(p, kCardBox, card);
 }

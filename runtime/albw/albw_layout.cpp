@@ -513,7 +513,7 @@ std::array<float, 3> Fit(float contentW, float contentH, int width, int height) 
 
 // The top screen fills the window; over it, by what the game shows:
 //  - the title: its prompt ("Press A", the game's words, the player's own
-//    button) on the game's pause-screen plate under the logo;
+//    button) on the game's pause-screen plate, centred under the logo;
 //  - the story told over paintings: its words as a caption along the bottom;
 //  - otherwise (the file select and its dialogs): the whole touch screen as
 //    a panel in the upper middle, clear of the file details the top screen
@@ -532,11 +532,11 @@ void AddNoUiOverlay(ScreenLayout& l, float s, float ox, float oy, const LayoutSt
     const bool storyDrawable = state.StoryText.empty() || p.CanDraw("text", state.StoryText);
     if (state.TitleScreen && titleDrawable) {
         if (state.TitleOpacity > 0.01f && !state.TitleText.empty()) {
-            // Under the logo's "A Link Between Worlds" banner, left of the
-            // Triforce's lowest point and above the copyright line.
+            // Centred under the logo's "A Link Between Worlds" banner, in line
+            // with the copyright line below it.
             const float size = 15 * s, padX = 14 * s, h = 25 * s;
             const float w = p.TextWidth("title", state.TitleText, size) + 2 * padX;
-            const float cx = X(152), cy = Y(190);
+            const float cx = X(200), cy = Y(190);
             const float x = cx - w / 2, y = cy - h / 2;
             p.SetOpacity(state.TitleOpacity);
             // A soft shadow under it, a little lower than the plate.
@@ -547,7 +547,10 @@ void AddNoUiOverlay(ScreenLayout& l, float s, float ox, float oy, const LayoutSt
             p.Sprite("BtnPause_00", x, ty, cap, th);
             p.SpriteFlipped("BtnPause_00", x + w - cap, ty, cap, th, true, false);
             if (w > 2 * cap) p.Sprite("BtnPause_00#mid", x + cap - 1, ty, w - 2 * cap + 2, th);
-            p.Text("title", state.TitleText, cx, cy - p.LineHeight("title", size) / 2, size, kCream,
+            // The plate's gold frame sits a little above the middle of its
+            // height (its shadow edge is below), so the words go 2.2 up to
+            // be centred in the frame, the button icon with them.
+            p.Text("title", state.TitleText, cx, cy - p.LineHeight("title", size) / 2 - 2.2f * s, size, kCream,
                    UiPainter::Align::Center);
             p.SetOpacity(1);
             // Clicking it touches the touch screen (the title takes a touch too).

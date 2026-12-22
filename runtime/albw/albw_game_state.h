@@ -80,6 +80,9 @@ struct PlayerState {
     std::array<BottleContents, 5> Bottles{};
     uint32_t DataAddress = 0;  // the player data in guest memory (EquipItem)
     bool HasBell() const { return Levels[std::size_t(Item::Bell)] >= kOwned; }
+    // X takes items only once the player has the pouch ("You got the pouch!
+    // Now you can set items to X as well!"); before it, Y is the only button.
+    bool HasX() const { return Level(Gear::Pouch) != kNotOwned; }
     // Where Link is: the world's units (the overworld is 256 wide, x east,
     // z south, the castles at 0, 0), and the place (the game's Mapdata
     // course and stage: course 0 Hyrule's overworld, 1 Lorule's).
@@ -103,8 +106,14 @@ PlayerState ReadPlayer(Oot3dNativeGame::NativeA32Memory& memory);
 // an item already on the other button swaps places with what was there.
 // The game reads these records when the button is pressed.  Reads the
 // player's data afresh and checks the records' headers before writing.
-enum class EquipResult { Done, Swapped, Already, NotUsable, Failed };
+// Without the pouch nothing goes on X (NeedsPouch), and an item moved to Y
+// from X leaves X empty instead of swapping.
+enum class EquipResult { Done, Swapped, Already, NotUsable, NeedsPouch, Failed };
 EquipResult EquipItem(Oot3dNativeGame::NativeA32Memory& memory, Item item, bool onX);
+// Empties X if the player has no pouch yet but X holds an item (as an older
+// pause menu allowed); the game never fills X before the pouch.  True if it
+// changed anything.
+bool ClearXWithoutPouch(Oot3dNativeGame::NativeA32Memory& memory);
 
 // The game's icon (a texture name in Archive/Lyt_Common.arc, or
 // Archive/Lyt_Game.arc for the bell) for an item at a level; nullptr if none.

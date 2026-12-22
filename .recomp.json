@@ -1,0 +1,25 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "The Legend of Zelda: A Link Between Worlds",
+  "system": "3DS",
+  "type": "recomp",
+  "project": "ALBW PC Recomp",
+  "original": [
+    { "region": "USA", "serial": "CTR-P-BZLE" },
+    { "region": "Europe", "serial": "CTR-P-BZLP" },
+    { "region": "Japan", "serial": "CTR-P-BZLJ" },
+    { "region": "Korea", "serial": "CTR-P-BZLK" }
+  ],
+  "status": "released",
+  "targets": ["Windows", "Linux"],
+  "toolchain": "Triaevum",
+  "approach": "The game's ~26,000 ARM functions statically recompiled to C++, with a native 3DS service layer and Azahar's PICA GPU core on Vulkan.",
+  "maintainers": [
+    { "name": "LinkFarore", "link": "https://github.com/LinkFarore" }
+  ],
+  "launchers": [
+    { "path": "recomplauncher.json", "in": "repo" }
+  ],
+  "help": ["Testing on real Windows hardware"],
+  "notes": "Played on one screen: the touch screen becomes a HUD and a pause menu drawn from the game's own art (items, gear, world and dungeon maps, quick saves). Widescreen, any resolution, controllers and remappable keys, texture packs, save states. Every region and language from one download. Players supply their own copy of the game; nothing of the game ships with the port."
+}

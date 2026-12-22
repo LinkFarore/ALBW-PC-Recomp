@@ -137,7 +137,7 @@ private:
         std::string Footer;          // "On X", a count...
     };
     void DrawCard(UiPainter& p, const Box& box, const Card& card) const;
-    void DrawPrompts(UiPainter& p) const;
+    void DrawPrompts(UiPainter& p, const PlayerState& player) const;
     void DrawConfirm(UiPainter& p) const;
     ButtonGlyph GlyphFor(Action a) const;
 
