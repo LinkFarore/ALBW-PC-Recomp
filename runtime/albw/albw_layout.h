@@ -11,6 +11,7 @@
 #include "albw_dungeon_map.h"
 #include "albw_game_state.h"
 #include "albw_gpu.h"
+#include "albw_hud_profile.h"
 #include "albw_ui_draw.h"
 
 #include <functional>
@@ -57,10 +58,10 @@ struct LayoutState {
     // whole touch screen is shown; Pressed while it touches.
     bool PointerShown = false, PointerPressed = false;
     float PointerX = 160, PointerY = 120;
-    // The game's own hearts and A prompt stay where the 3DS has them (bottom
-    // left / bottom right): the rupees, the bell and the minimap move out of
-    // their way.
-    bool OriginalGameHud = false;
+    // Where each HUD piece sits (the player's HUD profile placed, see
+    // albw_hud_profile.h), in top-screen pixels.
+    HudProfile HudProfile_ = HudPresets().front();
+    HudPlacement HudPlace = PlaceHud(HudPresets().front(), DefaultHudSizes(1.0f));
     // The game's own art (albw_ui_atlas.h) and what the player has: with
     // both, the field HUD is drawn from them; without (no atlas: the
     // software renderer, or art missing), from pieces of the touch screen.

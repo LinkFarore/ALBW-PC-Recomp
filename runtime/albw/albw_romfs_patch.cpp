@@ -1,6 +1,8 @@
 // See albw_romfs_patch.h.
 #include "albw_romfs_patch.h"
 
+#include "albw_top_hud.h"
+
 #include <cstring>
 
 namespace albw {
@@ -182,7 +184,7 @@ std::vector<uint8_t> Floats(float x, float y) {
 // Pane animation keys in a FLAN file: for (pane, tag, target), the offset of
 // each key's value (float) inside the file.  Keys are (frame, value[, slope]).
 std::vector<uint32_t> FlanKeyValues(const uint8_t* d, uint32_t size, const std::string& pane, const char* tag,
-                                    uint8_t target) {
+                                    uint8_t target, std::vector<uint32_t>* slopes = nullptr) {
     std::vector<uint32_t> out;
     if (size < 0x14 || std::memcmp(d, "FLAN", 4) != 0) return out;
     uint32_t o = U16(d + 6);
@@ -207,8 +209,11 @@ std::vector<uint32_t> FlanKeyValues(const uint8_t* d, uint32_t size, const std::
                         if (tb + 12 > size || d[tb + 1] != target) continue;
                         const uint32_t keys = U16(d + tb + 4), keySize = d[tb + 2] == 2 ? 12 : 8;
                         const uint32_t first = tb + U32(d + tb + 8);
-                        for (uint32_t key = 0; key < keys && first + keySize * key + 8 <= size; ++key)
+                        for (uint32_t key = 0; key < keys && first + keySize * key + keySize <= size; ++key) {
                             out.push_back(first + keySize * key + 4);
+                            // Hermite keys (12 bytes) carry a slope after the value.
+                            if (keySize == 12 && slopes) slopes->push_back(first + keySize * key + 8);
+                        }
                     }
                 }
             }
@@ -220,7 +225,7 @@ std::vector<uint32_t> FlanKeyValues(const uint8_t* d, uint32_t size, const std::
 
 }  // namespace
 
-std::string AddHudLayoutPatches(RomFsPatcher& patcher, bool moveHud, bool hideHearts, bool hideEnergy) {
+std::string AddHudLayoutPatches(RomFsPatcher& patcher, const TopHudPositions* at, bool hideHearts, bool hideEnergy) {
     const auto arc = patcher.Find("Archive/Lyt_Game.arc");
     if (!arc) return "HUD layout: Lyt_Game.arc not found";
     const auto archive = patcher.Read(arc->first, arc->second);
@@ -259,41 +264,34 @@ std::string AddHudLayoutPatches(RomFsPatcher& patcher, bool moveHud, bool hideHe
         hide("L_HangonGauge_00");
         hide("L_HangonGaugeL_00");
     }
-    if (!moveHud) return "HUD layout: " + std::to_string(hidden) + " panes hidden";
+    if (!at) return "HUD layout: " + std::to_string(hidden) + " panes hidden";
 
-    constexpr float kDx = -32.0f;  // first heart at x -186
-    constexpr float kRow1 = 110.0f, kRow2 = 96.0f, kKeys = 76.0f;
+    // Each piece where the HUD profile puts it (albw_top_hud.h; moved again
+    // live when the player picks another profile).
     int moved = 0;
-    auto move = [&](const std::string& name, float newY) {
+    auto move = [&](const std::string& name, float x, float y) {
         const auto it = panes.find(name);
         if (it == panes.end()) return;
-        float x = 0;
-        std::memcpy(&x, flyt + it->second + 0x2C, 4);
-        patcher.Patch(arc->first + lyt->second.first + it->second + 0x2C, Floats(x + kDx, newY));
+        patcher.Patch(arc->first + lyt->second.first + it->second + 0x2C, Floats(x, y));
         ++moved;
     };
-    for (int i = 0; i < 20; ++i) {
+    auto numbered = [](const char* stem, int i) {
         char name[16];
-        std::snprintf(name, sizeof name, "L_Heart_%02d", i);
-        move(name, i < 10 ? kRow1 : kRow2);
-    }
-    for (int i = 0; i < 3; ++i) {  // the heart-refill effects sit on the second row
-        char name[16];
-        std::snprintf(name, sizeof name, "L_Effects_%02d", i);
-        move(name, kRow2);
-    }
-    for (int i = 0; i < 5; ++i) {
-        char name[16];
-        std::snprintf(name, sizeof name, "L_Key_%02d", i);
-        move(name, kKeys);
-    }
-    // The A prompt (bottom-right, 52 px) becomes the bottom of the button
-    // diamond the PC build draws top-right (albw_layout.cpp: X at 346,22,
-    // Y at 314,54, B at 378,54 in top-left-origin pixels).
+        std::snprintf(name, sizeof name, "%s_%02d", stem, i);
+        return std::string(name);
+    };
+    for (int i = 0; i < 20; ++i) move(numbered("L_Heart", i), at->HeartX[i], at->HeartY[i]);
+    for (int i = 0; i < 3; ++i) move(numbered("L_Effects", i), at->EffectX[i], at->EffectY[i]);
+    for (int i = 0; i < 5; ++i) move(numbered("L_Key", i), at->KeyX[i], at->KeyY[i]);
+    move("L_HangonGauge_00", at->GaugeX, at->GaugeY);
+    move("L_HangonGaugeL_00", at->GaugeLX, at->GaugeLY);
+    move("N_Arrow_00", at->ArrowX, at->ArrowY);
+    // The A prompt (52 px on the 3DS) becomes the bottom of the button
+    // diamond the PC build draws, a little smaller.
     if (const auto it = panes.find("L_DoButton_00"); it != panes.end()) {
-        const uint64_t at = arc->first + lyt->second.first + it->second;
-        patcher.Patch(at + 0x2C, Floats(346.0f - 200.0f, 120.0f - 88.0f));
-        patcher.Patch(at + 0x44, Floats(0.72f, 0.72f));
+        const uint64_t a = arc->first + lyt->second.first + it->second;
+        patcher.Patch(a + 0x2C, Floats(at->AX, at->AY));
+        patcher.Patch(a + 0x44, Floats(0.72f, 0.72f));
         ++moved;
     }
     // Animations of the same layout (anim/Gm_MainGameSceneT_*.bflan), N_
@@ -303,8 +301,11 @@ std::string AddHudLayoutPatches(RomFsPatcher& patcher, bool moveHud, bool hideHe
     //   Position           lifts the hearts 14 px when there are two rows
     //                      (so the bottom row stays put): rows grow down now.
     //   Up / Down          lift the HUD 30 px over things at the bottom: not
-    //                      needed at the top (it would push it off-screen).
-    //   InOut              slides the HUD 100 px down to hide it: up instead.
+    //                      wanted with the pieces anywhere.
+    //   InOut              slides the HUD 100 px down to hide it: now a
+    //                      one-pixel slide whose progress the PC build turns
+    //                      into a fade (albw_top_hud.cpp), wherever the
+    //                      pieces are.
     struct KeyPatch {
         const char* Anim;
         const char* Pane;
@@ -316,21 +317,26 @@ std::string AddHudLayoutPatches(RomFsPatcher& patcher, bool moveHud, bool hideHe
         {"anim/Gm_MainGameSceneT_Position.bflan", "N_Position_00", 1, 0.0f},
         {"anim/Gm_MainGameSceneT_Up.bflan", "N_InOut_00", 1, 0.0f},
         {"anim/Gm_MainGameSceneT_Down.bflan", "N_InOut_00", 1, 0.0f},
-        {"anim/Gm_MainGameSceneT_InOut.bflan", "N_InOut_00", 1, -1.0f},
+        {"anim/Gm_MainGameSceneT_InOut.bflan", "N_InOut_00", 1, kInOutSlide / 100.0f},
     };
     int keys = 0;
     for (const auto& patch : kKeyPatches) {
         const auto anim = files.find(patch.Anim);
         if (anim == files.end() || anim->second.first + anim->second.second > archive.size()) continue;
         const uint8_t* flan = &archive[anim->second.first];
-        for (uint32_t at : FlanKeyValues(flan, anim->second.second, patch.Pane, "FLPA", patch.Target)) {
+        // The values and the slopes between them scale together (a slope
+        // left as it was would overshoot the scaled values).
+        std::vector<uint32_t> slopes;
+        std::vector<uint32_t> places = FlanKeyValues(flan, anim->second.second, patch.Pane, "FLPA", patch.Target, &slopes);
+        places.insert(places.end(), slopes.begin(), slopes.end());
+        for (uint32_t place : places) {
             float value = 0;
-            std::memcpy(&value, flan + at, 4);
+            std::memcpy(&value, flan + place, 4);
             value *= patch.Scale;
             if (value == 0.0f) value = 0.0f;  // no -0
             std::vector<uint8_t> bytes(4);
             std::memcpy(bytes.data(), &value, 4);
-            patcher.Patch(arc->first + anim->second.first + at, std::move(bytes));
+            patcher.Patch(arc->first + anim->second.first + place, std::move(bytes));
             ++keys;
         }
     }

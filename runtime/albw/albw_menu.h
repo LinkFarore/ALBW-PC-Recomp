@@ -87,6 +87,7 @@ private:
     void DrawDisplay(const Status& status);
     void DrawGraphics(const Status& status);
     void DrawHud();
+    void DrawHudPreview(const HudProfile& profile, const HudPlacement& place, float width);
     void DrawTexturePacks();
     void DrawAudio();
     void DrawControls(const Status& status);
@@ -111,6 +112,7 @@ private:
     Updater* mUpdater = nullptr;
     std::vector<std::string> mGpus;
     std::string mUpdatesNote;
+    char mHudName[32] = {};  // "Save as" on the HUD page
     std::filesystem::path mLogFolder, mLogFile;
     // Texture pack scan (when the page is opened).
     struct {

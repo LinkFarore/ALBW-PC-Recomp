@@ -638,11 +638,185 @@ void Menu::DrawGraphics(const Status& status) {
 }
 
 void Menu::DrawHud() {
-    Heading("Single-screen HUD");
-    if (Check("Minimap", &mSettings.ShowMinimap, "The touch screen's map, bottom-right.")) Changed();
+    Heading("HUD layout");
+    HudProfile& hud = mSettings.Hud;
+    const HudSizes sizes = DefaultHudSizes(FittedMinimapScale(hud, mSettings.MinimapScale));
+    // A preset edited becomes the player's own ("Custom") until saved.
+    // A saved one keeps its edits (they're the player's own).
+    auto edited = [&]() {
+        if (hud.Preset) {
+            hud.Preset = false;
+            hud.Name = "Custom";
+        }
+        for (auto& p : mSettings.SavedHuds)
+            if (hud.Name != "Custom" && p.Name == hud.Name) p = hud;
+        Changed();
+    };
+
+    // Profiles: the presets, then the player's saved ones.
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+    if (ImGui::BeginCombo("Profile", hud.Name.c_str())) {
+        for (const auto& p : HudPresets())
+            if (ImGui::Selectable(p.Name.c_str(), hud.Preset && hud.Name == p.Name)) {
+                hud = p;
+                Changed();
+            }
+        if (!mSettings.SavedHuds.empty()) ImGui::Separator();
+        for (const auto& p : mSettings.SavedHuds)
+            if (ImGui::Selectable((p.Name + "##saved").c_str(), !hud.Preset && hud.Name == p.Name)) {
+                hud = p;
+                Changed();
+            }
+        ImGui::EndCombo();
+    }
+    // Save the current layout under a name (an existing one is replaced).
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
+    ImGui::InputTextWithHint("##hudname", "Name", mHudName, sizeof mHudName);
+    ImGui::SameLine();
+    // Not under a preset's name, nor "Custom" (an edited preset's).
+    bool nameTaken = std::string(mHudName) == "Custom";
+    for (const auto& p : HudPresets()) nameTaken |= p.Name == mHudName;
+    ImGui::BeginDisabled(mHudName[0] == '\0' || nameTaken);
+    if (ImGui::Button("Save as")) {
+        HudProfile saved = hud;
+        saved.Name = mHudName;
+        saved.Preset = false;
+        bool replaced = false;
+        for (auto& p : mSettings.SavedHuds)
+            if (p.Name == saved.Name) p = saved, replaced = true;
+        if (!replaced) mSettings.SavedHuds.push_back(saved);
+        hud = saved;
+        mHudName[0] = '\0';
+        Changed();
+    }
+    ImGui::EndDisabled();
+    if (nameTaken && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("That name belongs to a ready-made profile: choose another.");
+    const auto savedIt = std::find_if(mSettings.SavedHuds.begin(), mSettings.SavedHuds.end(),
+                                      [&](const HudProfile& p) { return !hud.Preset && p.Name == hud.Name; });
+    if (savedIt != mSettings.SavedHuds.end()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Delete")) {
+            mSettings.SavedHuds.erase(savedIt);
+            hud.Name = "Custom";
+            Changed();
+        }
+    }
+    ImGui::Spacing();
+
+    // The preview, then where each piece goes.
+    const HudPlacement place = PlaceHud(hud, sizes);
+    DrawHudPreview(hud, place, std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 22));
+    ImGui::Spacing();
+    if (ImGui::BeginTable("hudpieces", 3, ImGuiTableFlags_SizingFixedFit)) {
+        for (int i = 0; i < kHudPieceCount; ++i) {
+            const HudPiece piece = HudPiece(i);
+            ImGui::PushID(i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(HudPieceName(piece));
+            ImGui::TableNextColumn();
+            // Only the spots it fits in (the others would overlap something
+            // or leave the screen).
+            const auto fits = HudSpotsThatFit(hud, piece, sizes);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.5f);
+            if (ImGui::BeginCombo("##spot", HudSpotName(hud.At(piece)))) {
+                for (int sp = 0; sp < kHudSpotCount; ++sp) {
+                    const bool here = hud.At(piece) == HudSpot(sp);
+                    const ImGuiSelectableFlags flags = fits[sp] || here ? 0 : ImGuiSelectableFlags_Disabled;
+                    std::string label = HudSpotName(HudSpot(sp));
+                    if (!fits[sp] && !here) label += "  (full)";
+                    if (ImGui::Selectable(label.c_str(), here, flags) && !here) {
+                        hud.At(piece) = HudSpot(sp);
+                        hud.Order[i] = 255;  // the end of that spot's stack
+                        // Renumber so each spot's order stays 0, 1, 2...
+                        for (int s2 = 0; s2 < kHudSpotCount; ++s2) {
+                            std::vector<int> in;
+                            for (int q = 0; q < kHudPieceCount; ++q)
+                                if (hud.Spot[q] == HudSpot(s2)) in.push_back(q);
+                            std::stable_sort(in.begin(), in.end(),
+                                             [&](int a, int b) { return hud.Order[a] < hud.Order[b]; });
+                            for (size_t k = 0; k < in.size(); ++k) hud.Order[in[k]] = uint8_t(k);
+                        }
+                        edited();
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::TableNextColumn();
+            // Earlier / later in its spot's stack (nearer the corner or edge).
+            int shared = 0;
+            for (int q = 0; q < kHudPieceCount; ++q) shared += hud.Spot[q] == hud.At(piece);
+            if (shared > 1) {
+                auto swapWith = [&](int delta) {
+                    for (int q = 0; q < kHudPieceCount; ++q)
+                        if (q != i && hud.Spot[q] == hud.At(piece) && hud.Order[q] == hud.Order[i] + delta) {
+                            std::swap(hud.Order[q], hud.Order[i]);
+                            if (PlaceHud(hud, sizes).Fits) edited();
+                            else std::swap(hud.Order[q], hud.Order[i]);  // that order doesn't fit
+                            return;
+                        }
+                };
+                ImGui::BeginDisabled(hud.Order[i] == 0);
+                if (ImGui::ArrowButton("##earlier", ImGuiDir_Up)) swapWith(-1);
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("Nearer the corner or edge");
+                ImGui::SameLine();
+                ImGui::BeginDisabled(hud.Order[i] + 1 >= shared);
+                if (ImGui::ArrowButton("##later", ImGuiDir_Down)) swapWith(+1);
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+            }
+            if (piece != HudPiece::Hearts && piece != HudPiece::Buttons) {
+                bool brief = hud.Brief[i];
+                if (ImGui::Checkbox("Only on change", &brief)) {
+                    hud.Brief[i] = brief;
+                    edited();
+                }
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    // Corners holding two or more pieces: side by side or one under the other.
+    for (HudSpot corner : {HudSpot::TopLeft, HudSpot::TopRight, HudSpot::BottomLeft, HudSpot::BottomRight}) {
+        int count = 0;
+        for (int q = 0; q < kHudPieceCount; ++q) count += hud.Spot[q] == corner;
+        if (count < 2) continue;
+        bool down = hud.StackDown[size_t(corner)];
+        const std::string label = std::string(HudSpotName(corner)) + ": one under the other";
+        HudProfile tried = hud;
+        tried.StackDown[size_t(corner)] = !down;
+        ImGui::BeginDisabled(!PlaceHud(tried, sizes).Fits);
+        if (ImGui::Checkbox(label.c_str(), &down)) {
+            hud.StackDown[size_t(corner)] = down;
+            edited();
+        }
+        ImGui::EndDisabled();
+    }
+    if (!place.Fits) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.55f, 0.45f, 1.0f));
+        ImGui::TextWrapped("%s: choose another spot.", place.Problem.c_str());
+        ImGui::PopStyleColor();
+    }
+    Help("Pieces in the same spot stack without overlapping, each in the room it takes at its largest (twenty "
+         "hearts, every button). Pieces in the message window's way step aside while it's open. \"Only on change\" "
+         "shows a piece for a few seconds after it changes.");
+
+    Heading("Pieces");
+    if (Check("Minimap", &mSettings.ShowMinimap, "The touch screen's map.")) Changed();
     ImGui::BeginDisabled(!mSettings.ShowMinimap);
+    // Up to what the layout leaves room for (a larger size set with another
+    // profile is kept, and drawn at this one's largest).
+    const float maxScale = MaxMinimapScale(hud);
+    float scale = std::min(mSettings.MinimapScale, maxScale);
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
-    if (ImGui::SliderFloat("Minimap size", &mSettings.MinimapScale, 0.6f, 1.6f, "%.2fx")) Changed();
+    if (ImGui::SliderFloat("Minimap size", &scale, 0.6f, std::max(0.61f, maxScale), "%.2fx")) {
+        mSettings.MinimapScale = scale;
+        Changed();
+    }
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
     float opacity = mSettings.MinimapOpacity * 100;
     if (ImGui::SliderFloat("Minimap opacity", &opacity, 20, 100, "%.0f%%")) {
@@ -651,21 +825,98 @@ void Menu::DrawHud() {
     }
     ImGui::EndDisabled();
     ImGui::Spacing();
-    if (Check("Rupees", &mSettings.ShowRupees, "The rupee counter, bottom-left (and Irene's bell beside it)."))
-        Changed();
-    if (Check("Item buttons", &mSettings.ShowButtons, "The X, Y and B items, top-right.")) Changed();
+    if (Check("Rupees", &mSettings.ShowRupees, "The rupee counter (and Irene's bell beside it).")) Changed();
+    if (Check("Item buttons", &mSettings.ShowButtons, "The X, Y and B items.")) Changed();
     if (Check("Hearts (next start)", &mSettings.ShowHearts,
               "The game's hearts. Hiding them (and the energy gauge) helps OLED screens that can burn in "
               "a picture that never moves."))
         Changed();
     if (Check("Energy gauge (next start)", &mSettings.ShowEnergy, "The purple gauge for items and wall merging."))
         Changed();
-    ImGui::Spacing();
-    if (Check("Original top-screen HUD (next start)", &mSettings.OriginalHud,
-              "Keeps the hearts and the A prompt where the 3DS has them instead of moving them for the "
-              "single-screen HUD. A save state made with the other choice brings its hearts back with "
-              "it, so the rupees may cover them until the game is started again."))
-        Changed();
+}
+
+// The HUD as the profile places it, on a small picture of the top screen:
+// each piece drawn roughly as it looks, at its largest.
+void Menu::DrawHudPreview(const HudProfile& profile, const HudPlacement& place, float width) {
+    const float k = width / kHudScreenW, height = kHudScreenH * k;
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(width, height + ImGui::GetTextLineHeightWithSpacing()));
+    auto P = [&](float x, float y) { return ImVec2(o.x + x * k, o.y + y * k); };
+    // A field: grass with a path, darker at the edges.
+    d->AddRectFilledMultiColor(P(0, 0), P(400, 240), IM_COL32(86, 148, 70, 255), IM_COL32(98, 160, 76, 255),
+                               IM_COL32(66, 120, 56, 255), IM_COL32(60, 112, 52, 255));
+    d->AddRectFilled(P(170, 0), P(230, 240), IM_COL32(170, 140, 92, 255));
+    d->AddCircleFilled(P(200, 130), 7 * k, IM_COL32(40, 150, 60, 255));  // Link
+    // Where the message window comes up (pieces there step aside).
+    const HudBox mw = HudKeepOutBox(HudKeepOut::MessageWindow);
+    d->AddRect(P(mw.X, mw.Y), P(mw.X + mw.W, mw.Y + mw.H), IM_COL32(255, 255, 255, 70), 6 * k, 0, 1.0f);
+    const ImU32 gold = IM_COL32(232, 196, 92, 255), wood = IM_COL32(60, 38, 22, 255);
+    for (int i = 0; i < kHudPieceCount; ++i) {
+        const HudBox& b = place.Box[i];
+        const float alpha = profile.Brief[i] ? 0.55f : 1.0f;  // shown only now and then
+        auto A = [&](ImU32 c) { return (c & 0x00FFFFFF) | (ImU32(((c >> 24) & 0xFF) * alpha) << 24); };
+        switch (HudPiece(i)) {
+        case HudPiece::Hearts: {
+            using K = HudPartPlaces;
+            const bool low = IsBottom(profile.At(HudPiece::Hearts));
+            const float* rows = low ? K::kRowsLow : K::kRows;
+            const ImU32 red = A(IM_COL32(222, 40, 52, 255));
+            for (int h = 0; h < 20; ++h) {
+                const float cx = b.X + K::kHeartX + K::kHeartStep * float(h % 10), cy = b.Y + rows[h < 10 ? 0 : 1];
+                d->AddCircleFilled(P(cx - 2.5f, cy - 1.5f), 3.6f * k, red);
+                d->AddCircleFilled(P(cx + 2.5f, cy - 1.5f), 3.6f * k, red);
+                d->AddTriangleFilled(P(cx - 6, cy), P(cx + 6, cy), P(cx, cy + 6), red);
+            }
+            const float ky = b.Y + (low ? K::kKeysLow : K::kKeys);
+            for (int key = 0; key < 3; ++key) {
+                const float kx = b.X + K::kHeartX + K::kKeyStep * float(key);
+                d->AddRectFilled(P(kx - 4, ky - 5), P(kx + 4, ky + 5), A(IM_COL32(200, 200, 210, 255)), 2 * k);
+            }
+            break;
+        }
+        case HudPiece::Energy: {
+            using K = HudPartPlaces;
+            const float cx = b.X + K::kGaugeX, cy = b.Y + K::kGaugeY;
+            d->AddRectFilled(P(cx - 11, cy - 42), P(cx + 11, cy + 40), A(IM_COL32(120, 64, 28, 255)), 8 * k);
+            d->AddRectFilled(P(cx - 6, cy - 36), P(cx + 6, cy + 34), A(IM_COL32(170, 80, 220, 255)), 5 * k);
+            break;
+        }
+        case HudPiece::Rupees:
+            d->AddRectFilled(P(b.X, b.Y + 3), P(b.X + 58, b.Y + 20), A(wood), 3 * k);
+            d->AddCircleFilled(P(b.X + 7, b.Y + 10.5f), 5 * k, A(IM_COL32(60, 200, 90, 255)));
+            for (int g = 0; g < 4; ++g)
+                d->AddRectFilled(P(b.X + 15 + 10.5f * float(g), b.Y + 5), P(b.X + 23 + 10.5f * float(g), b.Y + 16),
+                                 A(IM_COL32(240, 236, 220, 255)), 1.5f * k);
+            d->AddCircleFilled(P(b.X + 73, b.Y + 10.5f), 10 * k, A(wood));
+            d->AddCircle(P(b.X + 73, b.Y + 10.5f), 10 * k, A(gold), 0, 1.5f);
+            break;
+        case HudPiece::Buttons: {
+            using K = HudPartPlaces;
+            for (const float* c : {K::kX, K::kY, K::kB}) {
+                d->AddCircleFilled(P(b.X + c[0], b.Y + c[1]), 15 * k, A(wood));
+                d->AddCircle(P(b.X + c[0], b.Y + c[1]), 15 * k, A(gold), 0, 2.0f);
+            }
+            d->AddCircleFilled(P(b.X + K::kA[0], b.Y + K::kA[1]), 12 * k, A(IM_COL32(48, 30, 18, 230)));
+            d->AddCircle(P(b.X + K::kA[0], b.Y + K::kA[1]), 12 * k, A(gold), 0, 1.5f);
+            const ImVec2 ts = ImGui::CalcTextSize("A");
+            const ImVec2 ac = P(b.X + K::kA[0], b.Y + K::kA[1]);
+            d->AddText(ImVec2(ac.x - ts.x / 2, ac.y - ts.y / 2), A(IM_COL32(255, 255, 255, 255)), "A");
+            break;
+        }
+        case HudPiece::Minimap:
+            d->AddRectFilled(P(b.X + 2, b.Y + 10), P(b.X + b.W - 2, b.Y + b.H - 2), A(IM_COL32(214, 190, 128, 235)),
+                             4 * k);
+            d->AddRect(P(b.X + 2, b.Y + 10), P(b.X + b.W - 2, b.Y + b.H - 2), A(gold), 4 * k, 0, 2.0f);
+            d->AddLine(P(b.X + 12, b.Y + 40), P(b.X + b.W - 14, b.Y + 30), A(IM_COL32(80, 130, 200, 255)), 2.0f);
+            d->AddCircleFilled(P(b.X + b.W / 2, b.Y + b.H / 2 + 5), 3 * k, A(IM_COL32(40, 150, 60, 255)));
+            break;
+        }
+    }
+    d->AddRect(P(0, 0), P(400, 240), IM_COL32(255, 255, 255, 120), 0, 0, 1.0f);
+    // Under it, what it shows.
+    d->AddText(ImVec2(o.x, o.y + height + 2), ImGui::GetColorU32(kDim),
+               "Preview: each piece at its largest; the outline is the message window");
 }
 
 void Menu::ScanTexturePack() {

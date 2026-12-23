@@ -1,0 +1,7 @@
+# From a fresh start: the title card, then file select (uses the folder's saves).
+state boot
+follow 900
+check title
+act a 8
+follow 240
+check file-select

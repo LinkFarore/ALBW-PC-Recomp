@@ -3,6 +3,8 @@
 // tools use) and checks what comes back.
 #include "albw_selftest.h"
 
+#include "albw_hud_profile.h"
+
 #include <lodepng.h>
 
 #include <algorithm>
@@ -526,6 +528,41 @@ int SelfTest::Run() {
 #else
     const fs::path exe = fs::read_symlink("/proc/self/exe", ec);
 #endif
+    // HUD profiles: every preset fits, and the placement never claims a fit
+    // that overlaps (thousands of random profiles, every minimap size).
+    {
+        Begin("HUD profiles");
+        int bad = 0, fitting = 0;
+        for (const auto& p : HudPresets())
+            for (float k : {0.6f, 0.8f, 1.0f})
+                if (!PlaceHud(p, DefaultHudSizes(k)).Fits) {
+                    Note(Result::Fail, p.Name + " doesn't fit with the minimap at " + std::to_string(k) + "x.");
+                    ++bad;
+                }
+        std::mt19937 rng(12345);
+        for (int n = 0; n < 4000; ++n) {
+            HudProfile p;
+            for (int i = 0; i < kHudPieceCount; ++i) {
+                p.Spot[size_t(i)] = HudSpot(rng() % kHudSpotCount);
+                p.Order[size_t(i)] = uint8_t(rng() % 5);
+            }
+            for (int c = 0; c < kHudSpotCount; ++c) p.StackDown[size_t(c)] = rng() & 1;
+            const HudSizes z = DefaultHudSizes(0.6f + 0.05f * float(rng() % 21));
+            const HudPlacement pl = PlaceHud(p, z);
+            if (!pl.Fits) continue;
+            ++fitting;
+            for (int i = 0; i < kHudPieceCount; ++i) {
+                const HudBox& b = pl.Box[size_t(i)];
+                bool wrong = b.X < 0 || b.Y < 0 || b.X + b.W > kHudScreenW || b.Y + b.H > kHudScreenH;
+                for (int j = i + 1; j < kHudPieceCount; ++j) wrong |= b.Overlaps(pl.Box[size_t(j)]);
+                if (wrong && bad++ < 3) Note(Result::Fail, "A profile said to fit has pieces overlapping or off the screen.");
+            }
+        }
+        if (!bad)
+            Note(Result::Pass, "The four presets fit, and " + std::to_string(fitting) +
+                                   " random layouts that fit have no pieces overlapping or off the screen.");
+    }
+
     Begin("Start");
     // The player's own data folder (prepared game data, settings, texture
     // packs), wherever it is (RecompLauncher, --user-data).
@@ -599,6 +636,17 @@ int SelfTest::Run() {
             if (Difference(before, after) > 0.5) Note(Result::Pass, "The view changed as Link walked.");
             else Note(Result::Warn, "The picture barely changed while walking (blocked by a wall, or frozen?).");
         }
+
+        Begin("HUD profiles in the game");
+        for (int i = 0; i < int(HudPresets().size()) && !mStopped; ++i) {
+            Do("set hud " + std::to_string(i));
+            Do("follow 20");
+            NotBlack(Shot("04-hud-" + std::to_string(i)), HudPresets()[size_t(i)].Name);
+        }
+        Do("set hud -1");  // the player's own again
+        Do("follow 10");
+        if (!mStopped && mSteps.back().Outcome == Result::Pass)
+            Note(Result::Pass, "Each preset in the game (pictures).");
 
         Begin("Items menu (shortcut, then again to close)");
         Do("act items 12");

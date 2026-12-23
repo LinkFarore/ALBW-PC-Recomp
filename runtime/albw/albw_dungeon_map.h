@@ -30,15 +30,25 @@ struct DungeonPiece {
     int X = 0, Y = 0, W = 0, H = 0;
 };
 
-// A mark the touch screen draws on a floor (the course's ICN list): the
-// stairs and the entrance.  Rooms: the room it belongs to (the nearest
-// outline); it shows when that room isn't covered.
+// A mark the touch screen draws on a floor (the course's ICN list, ARG[0]
+// the kind: 0 chest, 1 key, 2 locked door, 3 boss door, 4/5 stairs up/down,
+// 7 entrance, 8 warp point).  The game draws them over rooms not yet seen
+// too.  ARG[4]/ARG[6]: a flag that must be set for the mark to show;
+// ARG[5]/ARG[7]: a flag that hides it once set (a chest opened, a door
+// unlocked).  Flag kind 0 means no such condition; kind 3 is the dungeon's
+// own (DungeonState::Flags).  Marks of kinds 0-3 also need the dungeon's
+// compass.
 struct DungeonIcon {
-    enum class What { StairUp, StairDown, Entrance } Kind = What::Entrance;
+    enum class What { StairUp, StairDown, Entrance, Chest, Key, LockedDoor, BossDoor, WarpPoint } Kind = What::Entrance;
     int Floor = 0;
     float X = 0, Z = 0;          // the place in the dungeon (world units)
     float ShiftX = 0, ShiftY = 0;  // moved on the map from there (SCR)
-    std::vector<int> Rooms;
+    int ShowKind = 0, ShowFlag = 0, HideKind = 0, HideFlag = 0;
+    bool NeedsCompass = false;
+    // The mark's picture (Lyt_Dungeon.arc) and its size against a stair's.
+    const char* Art() const;
+    // (The touch screen draws the boss door half as big again as the others.)
+    float Size() const { return Kind == What::BossDoor ? 1.5f : 1.0f; }
 };
 
 struct DungeonMapArt {
@@ -80,10 +90,17 @@ struct DungeonState {
     // The rooms the dungeon has (floor, room) and whether each has been seen.
     std::vector<std::array<int, 2>> Rooms;
     std::vector<bool> Seen;
+    // The dungeon's own flags (flag kind 3: chests opened, doors unlocked;
+    // bit 0 is the compass), MapMgr+0x40 -> +0x11C, 256 bits.
+    std::array<uint32_t, 8> Flags{};
+    bool Compass() const { return (Flags[0] & 1U) != 0; }
     // Whether the touch screen shows this room (the game covers the others).
     bool RoomShown(int floor, int room) const;
+    // Whether the touch screen shows this mark now.
+    bool IconShown(const DungeonIcon& icon) const;
 };
-// `rooms` false: only the course and Link's floor (a few reads, for every frame).
+// `rooms` false: only the course and Link's floor (a few reads, for every
+// frame); true also reads the rooms seen and the dungeon's flags.
 DungeonState ReadDungeonState(Oot3dNativeGame::NativeA32Memory& memory, bool rooms = true);
 
 }  // namespace albw

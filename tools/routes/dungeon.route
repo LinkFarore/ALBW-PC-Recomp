@@ -1,0 +1,23 @@
+# The Dark Palace (file 1): the native minimap and the pause Map page's floors
+# and marks.
+state darkin
+follow 30
+check minimap
+act start 8
+follow 30
+act r 8
+follow 20
+act r 8
+follow 60
+check map-1f
+act dpad_down 6
+follow 40
+check map-b1
+act dpad_up 6
+follow 20
+act dpad_up 6
+follow 40
+check map-2f
+act b 8
+follow 40
+check closed

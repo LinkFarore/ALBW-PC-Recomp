@@ -46,7 +46,10 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--shot-every") && i + 1 < argc) shotEvery = std::stoul(argv[++i]);
         else if (!std::strcmp(argv[i], "--svc-trace") && i + 1 < argc) svcTrace = argv[++i];
         else if (!std::strcmp(argv[i], "--control")) control = true;
-        else if (!std::strcmp(argv[i], "--hud-patch")) options.HudLayoutPatch = true;
+        else if (!std::strcmp(argv[i], "--hud-patch")) {
+            const auto& profile = albw::HudPresets().front();
+            options.HudPlaces = albw::TopHudPlaces(profile, albw::PlaceHud(profile, albw::DefaultHudSizes(1.0f)));
+        }
     }
     options.TraceSvcs = !svcTrace.empty();
     try {

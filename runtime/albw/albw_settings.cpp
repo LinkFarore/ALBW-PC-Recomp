@@ -41,6 +41,52 @@ void Get(const Json& j, const char* key, T& out) {
     }
 }
 
+// A HUD profile in the settings file: its name, and per piece its spot, its
+// place in that spot's stack and whether it shows only for a moment; the
+// corners stacked one under the other.
+Json HudProfileJson(const HudProfile& p) {
+    Json pieces = Json::object();
+    for (int i = 0; i < kHudPieceCount; ++i)
+        pieces[HudPieceId(HudPiece(i))] = {{"spot", HudSpotId(p.Spot[i])}, {"order", p.Order[i]}, {"brief", p.Brief[i]}};
+    Json down = Json::array();
+    for (int i = 0; i < kHudSpotCount; ++i)
+        if (p.StackDown[i]) down.push_back(HudSpotId(HudSpot(i)));
+    return {{"name", p.Name}, {"pieces", pieces}, {"stack_down", down}};
+}
+
+// `current`: the profile in use (one still equal to a preset is that preset);
+// the saved ones are always the player's.
+void ReadHudProfile(const Json& j, HudProfile& p, bool current = true) {
+    Get(j, "name", p.Name);
+    if (auto pieces = j.value("pieces", Json::object()); pieces.is_object())
+        for (int i = 0; i < kHudPieceCount; ++i) {
+            const auto it = pieces.find(HudPieceId(HudPiece(i)));
+            if (it == pieces.end() || !it->is_object()) continue;
+            std::string spot;
+            Get(*it, "spot", spot);
+            HudSpotFromId(spot, &p.Spot[i]);
+            int order = p.Order[i];
+            Get(*it, "order", order);
+            p.Order[i] = uint8_t(std::clamp(order, 0, 255));
+            bool brief = p.Brief[i];
+            Get(*it, "brief", brief);
+            p.Brief[i] = brief;
+        }
+    if (auto down = j.value("stack_down", Json::array()); down.is_array()) {
+        p.StackDown = {};
+        for (const auto& d : down)
+            if (HudSpot spot; d.is_string() && HudSpotFromId(d.get<std::string>(), &spot)) p.StackDown[size_t(spot)] = true;
+    }
+    // A preset keeps its name only while it's unchanged (the menu calls an
+    // edited one "Custom").
+    NormalizeHudOrder(p);
+    p.Preset = false;
+    for (const auto& preset : HudPresets())
+        if (current && preset.Name == p.Name && preset.Spot == p.Spot && preset.Order == p.Order && preset.Brief == p.Brief &&
+            preset.StackDown == p.StackDown)
+            p.Preset = true;
+}
+
 }  // namespace
 
 std::filesystem::path SettingsPath(const std::filesystem::path& baseDir) { return baseDir / "albw-settings.json"; }
@@ -101,7 +147,19 @@ Settings LoadSettings(const std::filesystem::path& path) {
         Get(h, "show_minimap", s.ShowMinimap);
         Get(h, "minimap_opacity", s.MinimapOpacity);
         Get(h, "minimap_scale", s.MinimapScale);
-        Get(h, "original", s.OriginalHud);
+        // Earlier versions' "the game's own HUD where the 3DS has it".
+        bool original = false;
+        Get(h, "original", original);
+        if (original) s.Hud = HudPresets()[3];
+        if (auto p = h.value("profile", Json::object()); p.is_object()) ReadHudProfile(p, s.Hud);
+        if (auto saved = h.value("saved", Json::array()); saved.is_array())
+            for (const auto& e : saved)
+                if (e.is_object()) {
+                    HudProfile profile = HudPresets().front();
+                    profile.Preset = false;
+                    ReadHudProfile(e, profile, false);
+                    if (!profile.Name.empty()) s.SavedHuds.push_back(profile);
+                }
         Get(h, "show_hearts", s.ShowHearts);
         Get(h, "show_energy", s.ShowEnergy);
         Get(h, "show_rupees", s.ShowRupees);
@@ -266,7 +324,12 @@ bool SaveSettings(const Settings& live, const std::filesystem::path& path) {
     j["hud"] = {{"show_minimap", s.ShowMinimap},
                 {"minimap_opacity", s.MinimapOpacity},
                 {"minimap_scale", s.MinimapScale},
-                {"original", s.OriginalHud},
+                {"profile", HudProfileJson(s.Hud)},
+                {"saved", [&] {
+                     Json a = Json::array();
+                     for (const auto& p : s.SavedHuds) a.push_back(HudProfileJson(p));
+                     return a;
+                 }()},
                 {"show_hearts", s.ShowHearts},
                 {"show_energy", s.ShowEnergy},
                 {"show_rupees", s.ShowRupees},

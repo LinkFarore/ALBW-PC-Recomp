@@ -82,6 +82,31 @@ ScreenQuad Disc(float cx, float cy, float r, uint32_t color) {
     return Solid(cx - r, cy - r, 2 * r, 2 * r, color, albw_gpu::Mask::Ellipse);
 }
 
+// The top of the rupee plate (h window pixels high) in its box: against the
+// screen's edge it's nearest (the bottom, as earlier versions had it, or the
+// top), or the box's middle.
+template <typename FY>
+float RupeesTop(const LayoutState& state, FY Y, float h) {
+    const HudBox& b = state.HudPlace.Of(HudPiece::Rupees);
+    const HudSpot spot = state.HudProfile_.At(HudPiece::Rupees);
+    if (IsBottom(spot)) return Y(b.Y + b.H) - h;
+    if (spot == HudSpot::MiddleLeft || spot == HudSpot::MiddleRight) return Y(b.Y + b.H / 2) - h / 2;
+    return Y(b.Y);
+}
+
+// Where the minimap (w x h window pixels, its frame 2 top-screen pixels
+// around it) goes in its box: against the box's outer side, at its bottom
+// (the floor's tab sits over the frame's top edge, in the box).
+template <typename FX, typename FY>
+std::pair<float, float> MinimapCorner(const LayoutState& state, FX X, FY Y, float w, float h) {
+    const HudBox& b = state.HudPlace.Of(HudPiece::Minimap);
+    const HudSpot spot = state.HudProfile_.At(HudPiece::Minimap);
+    const float x = IsRight(spot)                                               ? X(b.X + b.W - 2) - w
+                    : spot == HudSpot::TopCenter || spot == HudSpot::BottomCenter ? X(b.X + b.W / 2) - w / 2
+                                                                                : X(b.X + 2);
+    return {x, Y(b.Y + b.H - 2) - h};
+}
+
 // The field HUD drawn over the top screen: s = window pixels per top-screen
 // pixel, (ox, oy) = the top screen's corner.  The game's own top-screen HUD
 // is moved by the layout patch (albw_romfs_patch.cpp) to match: hearts
@@ -99,6 +124,10 @@ void AddFieldHud(ScreenLayout& l, float s, float ox, float oy, const LayoutState
         if (q.Rect.Opacity > 0.01f) l.Extra.push_back(q);
     };
     auto add = [&](const ScreenRect& r) { push({1, r}); };
+    const HudPlacement& place = state.HudPlace;
+    const HudBox& buttons = place.Of(HudPiece::Buttons);
+    const HudBox& rupees = place.Of(HudPiece::Rupees);
+    const bool rupeesRight = IsRight(state.HudProfile_.At(HudPiece::Rupees));
 
     // Button diamond, top-right, laid out like a controller's face buttons:
     // X top, Y left, B right (the A prompt, bottom, is the game's own).
@@ -107,7 +136,9 @@ void AddFieldHud(ScreenLayout& l, float s, float ox, float oy, const LayoutState
     struct Button {
         float Cx, Cy;
     };
-    const Button bx{346, 22}, by{314, 54}, bb{378, 54};
+    using K = HudPartPlaces;
+    const Button bx{buttons.X + K::kX[0], buttons.Y + K::kX[1]}, by{buttons.X + K::kY[0], buttons.Y + K::kY[1]},
+        bb{buttons.X + K::kB[0], buttons.Y + K::kB[1]};
     auto label = [&](const Crop& c, float cx, float cy) {
         push(Disc(cx, cy, 7.5f * ring + 1.0f * s, kShadow));
         add(PlaceAt(c, cx, cy, ring, Mask::Ellipse));
@@ -131,10 +162,10 @@ void AddFieldHud(ScreenLayout& l, float s, float ox, float oy, const LayoutState
     alpha = vis.Rupees;
     {
         ScreenRect r = Place(kRupees, 0, 0, ring);
-        // Beside the energy gauge, or top-left when the game's own HUD keeps
-        // the hearts at the bottom.
-        r.X = state.OriginalGameHud ? X(8) : X(46);
-        r.Y = state.OriginalGameHud ? Y(5) : Y(240 - 5) - r.H;
+        // In its box (HUD profile), the bell after it.
+        const float bellW = 0.56f * s * 1.15f * (kBell.X1 - kBell.X0) + 5 * s;
+        r.X = rupeesRight ? X(rupees.X + rupees.W) - r.W - bellW : X(rupees.X);
+        r.Y = RupeesTop(state, Y, r.H);
         r.Shape = Mask::RoundRect;
         r.Radius = 4 * s;
         push(Solid(r.X - s, r.Y - s, r.W + 2 * s, r.H + 2 * s, kShadow, Mask::RoundRect, 5 * s));
@@ -146,8 +177,9 @@ void AddFieldHud(ScreenLayout& l, float s, float ox, float oy, const LayoutState
     alpha = vis.Bell * vis.Rupees;
     {
         ScreenRect r = Place(kBell, 0, 0, ring * 1.15f);
-        r.X = (state.OriginalGameHud ? X(8) : X(46)) + (kRupees.X1 - kRupees.X0) * ring + 5 * s;
-        r.Y = state.OriginalGameHud ? Y(5) : Y(240 - 5) - r.H;
+        const float plateW = (kRupees.X1 - kRupees.X0) * ring, bellW = r.W + 5 * s;
+        r.X = (rupeesRight ? X(rupees.X + rupees.W) - plateW - bellW : X(rupees.X)) + plateW + 5 * s;
+        r.Y = Y(rupees.Y + rupees.H / 2) - r.H / 2;
         r.Shape = Mask::RoundRect;
         r.Radius = 4 * s;
         push(Solid(r.X - s, r.Y - s, r.W + 2 * s, r.H + 2 * s, kShadow, Mask::RoundRect, 5 * s));
@@ -161,9 +193,9 @@ void AddFieldHud(ScreenLayout& l, float s, float ox, float oy, const LayoutState
     {
         const float scale = 0.5f * s * state.MinimapScale;
         ScreenRect r = Place(dungeon ? kDungeonMap : kMap, 0, 0, scale, state.MinimapOpacity);
-        r.X = X(400 - 7) - r.W;
-        // Above the game's A prompt when it stays bottom-right.
-        r.Y = Y(240 - (state.OriginalGameHud ? 46 : 7)) - r.H;
+        const auto [mx, my] = MinimapCorner(state, X, Y, r.W, r.H);
+        r.X = mx;
+        r.Y = my;
         r.Shape = Mask::RoundRect;
         r.Radius = 5 * s;
         const float f = 1.5f * s;
@@ -274,6 +306,10 @@ void AddFieldHudArt(ScreenLayout& l, float s, float ox, float oy, const LayoutSt
 
     // The button diamond (positions as AddFieldHud): the item button
     // layout, its socket about 70 pixels across at 720 lines.
+    const HudPlacement& place = state.HudPlace;
+    const HudBox& buttons = place.Of(HudPiece::Buttons);
+    const HudBox& rupees = place.Of(HudPiece::Rupees);
+    const bool rupeesRight = IsRight(state.HudProfile_.At(HudPiece::Rupees));
     if (button) {
         const float k = 0.46f * s;
         // The badges name the buttons the player presses: the game's 3DS
@@ -287,11 +323,11 @@ void AddFieldHudArt(ScreenLayout& l, float s, float ox, float oy, const LayoutSt
             int TouchX, TouchY;  // where the touch screen has it (0: nothing to touch)
         };
         const Socket sockets[] = {
-            {346, 22, vis.X, pad ? "ISS_YbtnIcon_00" : "ISS_XbtnIcon_00",
+            {buttons.X + HudPartPlaces::kX[0], buttons.Y + HudPartPlaces::kX[1], vis.X, pad ? "ISS_YbtnIcon_00" : "ISS_XbtnIcon_00",
              ItemIcon(player.X.What, player.X.Level, player.X.Contents), 289, 76},
-            {314, 54, vis.Y, pad ? "ISS_XbtnIcon_00" : "ISS_YbtnIcon_00",
+            {buttons.X + HudPartPlaces::kY[0], buttons.Y + HudPartPlaces::kY[1], vis.Y, pad ? "ISS_XbtnIcon_00" : "ISS_YbtnIcon_00",
              ItemIcon(player.Y.What, player.Y.Level, player.Y.Contents), 289, 140},
-            {378, 54, vis.B, "ISS_BbtnIcon_00", SwordIcon(uint8_t(player.SwordLevel)), 0, 0},
+            {buttons.X + HudPartPlaces::kB[0], buttons.Y + HudPartPlaces::kB[1], vis.B, "ISS_BbtnIcon_00", SwordIcon(uint8_t(player.SwordLevel)), 0, 0},
         };
         for (const Socket& b : sockets) {
             alpha = b.Alpha;
@@ -306,7 +342,7 @@ void AddFieldHudArt(ScreenLayout& l, float s, float ox, float oy, const LayoutSt
 
     // Rupees: the game's top-screen counter, its plate's visible left edge
     // beside the energy gauge (or top-left with the game's own HUD).
-    float plateRight = X(46);
+    float plateRight = X(rupees.X);
     alpha = player.RupeesValid ? vis.Rupees : 0.0f;
     if (const LayoutPane* frame = counter ? counter->Find("P_Frame_00") : nullptr) {
         const float k = 0.62f * s;
@@ -319,8 +355,10 @@ void AddFieldHudArt(ScreenLayout& l, float s, float ox, float oy, const LayoutSt
             bottom = fr.Top - fr.Height() * sp->OpaqueY1 / sp->Height;
         }
         const float plateW = (right - left) * k, plateH = (top - bottom) * k;
-        const float px = state.OriginalGameHud ? X(8) : X(46);
-        const float py = state.OriginalGameHud ? Y(5) : Y(240 - 5) - plateH;
+        // In its box (HUD profile), Irene's bell after it (64 x 0.33 across).
+        const float bellW = 4 * s + 64 * 0.33f * s;
+        const float px = rupeesRight ? X(rupees.X + rupees.W) - plateW - bellW : X(rupees.X);
+        const float py = RupeesTop(state, Y, plateH);
         plateRight = px + plateW;
         const Place at{counter, px + plateW / 2, py + plateH / 2, (left + right) / 2, (top + bottom) / 2, k};
         // As the game draws it: the digit wheels (the L_Num_00 part, each
@@ -361,7 +399,7 @@ void AddFieldHudArt(ScreenLayout& l, float s, float ox, float oy, const LayoutSt
         const float k = 0.33f * s;
         const float d = 64 * k;
         const float cx = plateRight + 4 * s + d / 2;
-        const float cy = state.OriginalGameHud ? Y(5) + d / 2 : Y(240 - 5) - d / 2;
+        const float cy = RupeesTop(state, Y, d) + d / 2;
         if (const auto at = placeAt(*button, "P_Btn_00", cx, cy, k)) {
             pane(*at, "P_Btn_00");
             pane(*at, "L_Item_00", "II_Warp32_01");
@@ -392,7 +430,8 @@ void AddFieldHudArt(ScreenLayout& l, float s, float ox, float oy, const LayoutSt
     if (nativeMap && state.ShowMinimap && vis.Map > 0.01f) {
         const float scale = 0.5f * s * state.MinimapScale;
         const float w = std::round(176 * scale), h = std::round(150 * scale);
-        const float x = std::round(X(400 - 7) - w), y = std::round(Y(240 - (state.OriginalGameHud ? 46 : 7)) - h);
+        const auto [mx, my] = MinimapCorner(state, X, Y, w, h);
+        const float x = std::round(mx), y = std::round(my);
         // About two areas across around Link (the map: 512 pixels, 2 a unit).
         const float viewW = 136, viewH = viewW * h / w;
         const float lx = 256 + 2 * player.PosX, ly = 256 + 2 * player.PosZ;
@@ -413,7 +452,7 @@ void AddFieldHudArt(ScreenLayout& l, float s, float ox, float oy, const LayoutSt
                     h + 4 * s, 14 * s);
     }
     // In a dungeon: Link's floor as the touch screen shows it (the game's
-    // stone panel, the rooms not seen covered, the stairs, Link), whole,
+    // stone panel, the rooms not seen covered, its marks, Link), whole,
     // with the floor's name; while the touch screen shows its map.
     const DungeonMapArt* dungeon = state.Dungeon;
     const DungeonPiece* floor = dungeon ? dungeon->FloorPiece(state.DungeonRooms.LinkFloor) : nullptr;
@@ -426,7 +465,8 @@ void AddFieldHudArt(ScreenLayout& l, float s, float ox, float oy, const LayoutSt
                         kMapOnBase = 0.9375f;
         const float scale = 0.5f * s * state.MinimapScale;
         const float h = std::round(150 * scale), w = std::round(h * (kBaseX1 - kBaseX0) / (kBaseY1 - kBaseY0));
-        const float x = std::round(X(400 - 7) - w), y = std::round(Y(240 - (state.OriginalGameHud ? 46 : 7)) - h);
+        const auto [mx, my] = MinimapCorner(state, X, Y, w, h);
+        const float x = std::round(mx), y = std::round(my);
         const float bs = h / (kBaseY1 - kBaseY0), ms = bs * kMapOnBase;
         const float left = x + (kBaseCentre - kBaseX0) * bs - dungeon->Size / 2.0f * ms;
         const float top = y + (kBaseCentre - kBaseY0) * bs - dungeon->Size / 2.0f * ms;
@@ -447,15 +487,10 @@ void AddFieldHudArt(ScreenLayout& l, float s, float ox, float oy, const LayoutSt
             if (r.Floor == floor->Floor && !state.DungeonRooms.RoomShown(r.Floor, r.Room)) piece(r, 0xFF504132);
         const float mark = 11 * s * std::sqrt(state.MinimapScale);
         for (const auto& icon : dungeon->Icons) {
-            if (icon.Floor != floor->Floor) continue;
-            bool shown = true;
-            for (int room : icon.Rooms) shown = shown && state.DungeonRooms.RoomShown(icon.Floor, room);
-            if (!shown) continue;
+            if (icon.Floor != floor->Floor || !state.DungeonRooms.IconShown(icon)) continue;
             const auto [tx, tz] = dungeon->TexelOf(icon.X, icon.Z, icon.ShiftX, icon.ShiftY);
-            const char* key = icon.Kind == DungeonIcon::What::StairUp     ? "MapIconStairUp"
-                              : icon.Kind == DungeonIcon::What::StairDown ? "MapIconStairDown"
-                                                                          : "MapIconEntrance";
-            p.Sprite(key, left + tx * ms - mark / 2, top + tz * ms - mark / 2, mark, mark);
+            const float m = mark * icon.Size();
+            p.SpriteFit(icon.Art(), left + tx * ms - m / 2, top + tz * ms - m / 2, m, m);
         }
         const auto [lx, lz] = dungeon->TexelOf(player.PosX, player.PosZ);
         const int tunic = player.Level(Gear::Tunic);
@@ -736,8 +771,11 @@ UiArtList HudArt(float lettering) {
     }
     for (const char* link : {"MapIcon16LinkG", "MapIcon16LinkB", "MapIcon16LinkR"}) add("Archive/Lyt_Field.arc", link);
     // The dungeon maps (albw_dungeon_map.h): the touch screen's stone base,
-    // the stairs and entrance marks, the keys.
-    for (const char* name : {"DungeonMapBase_00", "MapIconStairUp", "MapIconStairDown", "MapIconEntrance"})
+    // its marks (stairs, entrance, chests, keys, doors, warp points), the
+    // keys.
+    for (const char* name : {"DungeonMapBase_00", "MapIconStairUp", "MapIconStairDown", "MapIconEntrance",
+                             "MapIconTreasureBox", "MapIconKey", "MapIconLockedDoor", "MapIconBossDoor",
+                             "MapIconWarpPoint"})
         add("Archive/Lyt_Dungeon.arc", name);
     for (const char* name : {"KeySmall_00", "KeyBoss_00"}) add(game, name);
     // The Collection page (Lyt_Collect.arc's pictures).

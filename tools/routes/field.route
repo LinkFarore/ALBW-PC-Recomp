@@ -1,0 +1,21 @@
+# Hyrule field near Link's house (file 3, before the pouch): walking, the sword,
+# a rock, the HUD stepping aside.
+state slot1
+follow 2
+check start
+stick 32767 0
+follow 60
+check walked-east
+release
+stick 0 32767
+hold b
+follow 20
+release
+follow 100
+check sword
+stick -20000 -20000
+hold a
+follow 120
+release
+follow 60
+check merge-prompt

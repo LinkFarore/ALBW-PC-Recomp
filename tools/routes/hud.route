@@ -1,0 +1,21 @@
+# HUD profiles (file 1, Lorule, every piece shown): each preset in the game,
+# and the HUD page of the port's menu with its preview.
+state f1
+follow 30
+check port-default
+set hud 1
+follow 30
+check classic-zelda
+set hud 2
+follow 240
+check minimal
+set hud 3
+follow 30
+check 3ds-like
+menu open
+menu page 3
+follow 10
+check menu-preview
+menu close
+set hud -1
+follow 10

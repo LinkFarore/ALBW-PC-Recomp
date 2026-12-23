@@ -2,6 +2,8 @@
 // next to the program.
 #pragma once
 
+#include "albw_hud_profile.h"
+
 #include "albw_input.h"
 #include "albw_layout.h"
 
@@ -46,7 +48,10 @@ struct Settings {
     bool ShowMinimap = true;
     float MinimapOpacity = 0.92f;
     float MinimapScale = 1.0f;
-    bool OriginalHud = false;  // keep the hearts and A prompt where the 3DS has them (next start)
+    // Where each HUD piece sits (albw_hud_profile.h): the profile in use
+    // (a preset or the player's own) and the player's saved ones.
+    HudProfile Hud = HudPresets().front();
+    std::vector<HudProfile> SavedHuds;
     // Each piece of the HUD can be hidden (an OLED screen, a cleaner picture).
     bool ShowHearts = true;   // the game's hearts (next start)
     bool ShowEnergy = true;   // the game's purple energy gauge (next start)

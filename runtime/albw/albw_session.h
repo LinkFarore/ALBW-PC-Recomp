@@ -3,6 +3,8 @@
 // windowed game and the headless test runner.
 #pragma once
 
+#include "albw_top_hud.h"
+
 #include "albw_dungeon_map.h"
 #include "albw_font.h"
 
@@ -35,8 +37,9 @@ struct SessionOptions {
     std::string CodePath;
     std::string SaveDir = "albw_savedata";
     bool TraceSvcs = false;
-    // Move the top-screen hearts to the top-left (single-screen HUD).
-    bool HudLayoutPatch = false;
+    // Where the game's top-screen hearts, energy gauge and A prompt start
+    // (the player's HUD profile, albw_top_hud.h); none: where the 3DS has them.
+    std::optional<TopHudPositions> HudPlaces;
     // The game's hearts / energy gauge hidden (the HUD settings).
     bool HideHearts = false, HideEnergy = false;
     // Reword the few messages that send the player to the Touch Screen.

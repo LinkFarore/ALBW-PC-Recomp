@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(albw_recomp VERSION 0.9.8 LANGUAGES C CXX)
+project(albw_recomp VERSION 0.9.9 LANGUAGES C CXX)
 
 # Where the in-game updater looks for new releases (owner/repository on GitHub).
 set(ALBW_UPDATE_REPO "LinkFarore/ALBW-PC-Recomp" CACHE STRING "GitHub repository the updater checks")
@@ -228,7 +228,7 @@ if(ALBW_GENERATED_DIR)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
     DEPENDS runtime/third_party/fonts/ReggaeOne-albw.ttf cmake/embed_file.cmake)
   add_executable(albw-headless runtime/albw/headless_main.cpp
-    runtime/albw/albw_session.cpp runtime/albw/albw_control.cpp runtime/albw/albw_rom.cpp runtime/albw/albw_romfs_patch.cpp runtime/albw/albw_sound.cpp runtime/albw/albw_text_patch.cpp runtime/albw/albw_keyboard.cpp
+    runtime/albw/albw_session.cpp runtime/albw/albw_control.cpp runtime/albw/albw_rom.cpp runtime/albw/albw_romfs_patch.cpp runtime/albw/albw_hud_profile.cpp runtime/albw/albw_top_hud.cpp runtime/albw/albw_sound.cpp runtime/albw/albw_text_patch.cpp runtime/albw/albw_keyboard.cpp
     runtime/albw/albw_font.cpp runtime/albw/albw_bflim.cpp runtime/albw/albw_bflyt.cpp runtime/albw/albw_ui_atlas.cpp runtime/albw/albw_ui_draw.cpp runtime/albw/albw_messages.cpp runtime/albw/albw_game_state.cpp runtime/albw/albw_dungeon_map.cpp runtime/albw/albw_byaml.cpp ${CMAKE_BINARY_DIR}/embedded/rocknroll_font.inc ${CMAKE_BINARY_DIR}/embedded/reggae_font.inc
     runtime/albw/albw_compiled_functions.cpp)
   target_include_directories(albw-headless PRIVATE ${CMAKE_BINARY_DIR}/embedded ${ALBW_IMGUI_DIR})
@@ -255,7 +255,7 @@ if(ALBW_GENERATED_DIR)
     endif()
     add_executable(albw runtime/albw/albw_main.cpp runtime/albw/albw_layout.cpp runtime/albw/albw_context.cpp runtime/albw/albw_hud_panes.cpp
   runtime/albw/albw_screen_texts.cpp
-      runtime/albw/albw_session.cpp runtime/albw/albw_control.cpp runtime/albw/albw_rom.cpp runtime/albw/albw_romfs_patch.cpp runtime/albw/albw_sound.cpp runtime/albw/albw_text_patch.cpp runtime/albw/albw_keyboard.cpp
+      runtime/albw/albw_session.cpp runtime/albw/albw_control.cpp runtime/albw/albw_rom.cpp runtime/albw/albw_romfs_patch.cpp runtime/albw/albw_hud_profile.cpp runtime/albw/albw_top_hud.cpp runtime/albw/albw_sound.cpp runtime/albw/albw_text_patch.cpp runtime/albw/albw_keyboard.cpp
       runtime/albw/albw_font.cpp runtime/albw/albw_bflim.cpp runtime/albw/albw_bflyt.cpp runtime/albw/albw_ui_atlas.cpp runtime/albw/albw_ui_draw.cpp runtime/albw/albw_messages.cpp runtime/albw/albw_game_state.cpp runtime/albw/albw_dungeon_map.cpp runtime/albw/albw_byaml.cpp ${CMAKE_BINARY_DIR}/embedded/rocknroll_font.inc ${CMAKE_BINARY_DIR}/embedded/reggae_font.inc
       runtime/albw/albw_compiled_functions.cpp
       runtime/albw/albw_input.cpp runtime/albw/albw_settings.cpp runtime/albw/albw_menu.cpp runtime/albw/albw_touch.cpp runtime/albw/albw_crashlog.cpp runtime/albw/albw_selftest.cpp runtime/albw/albw_widescreen.cpp runtime/albw/albw_update.cpp runtime/albw/albw_pause.cpp

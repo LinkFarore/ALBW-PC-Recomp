@@ -1,0 +1,21 @@
+# The native pause menu: Items, Collection and Map pages, moving the cursor,
+# closing again (file 3, before the pouch: X is dimmed).
+state slot1
+follow 2
+act start 8
+follow 40
+check items
+act dpad_right 6
+follow 10
+act dpad_down 6
+follow 10
+check items-cursor
+act r 8
+follow 30
+check collection
+act r 8
+follow 60
+check map
+act b 8
+follow 40
+check closed

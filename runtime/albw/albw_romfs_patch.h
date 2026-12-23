@@ -46,12 +46,13 @@ private:
     std::map<uint64_t, std::vector<uint8_t>> mPatches;  // by view offset
 };
 
-// The single-screen HUD: hearts (and small keys) move from the bottom-left
-// to the top-left of the top screen, as in other Zelda games.  Returns a
-// line for the log.
-// `move`: the single-screen places (hearts top-left, the A prompt top-right).
-// `hideHearts` / `hideEnergy`: those panes scaled to nothing.
-std::string AddHudLayoutPatches(RomFsPatcher& patcher, bool move = true, bool hideHearts = false,
+struct TopHudPositions;
+// The single-screen HUD: the game's top-screen hearts (and small keys), energy
+// gauge and A prompt moved where the player's HUD profile puts them
+// (albw_top_hud.h), and the animations that would move them flattened.
+// `at` null: they stay where the 3DS has them.  `hideHearts` / `hideEnergy`:
+// those panes scaled to nothing.  Returns a line for the log.
+std::string AddHudLayoutPatches(RomFsPatcher& patcher, const TopHudPositions* at, bool hideHearts = false,
                                 bool hideEnergy = false);
 
 // The named files in a SARC archive: name -> (offset, size) inside it.

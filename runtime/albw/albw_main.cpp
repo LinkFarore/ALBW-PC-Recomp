@@ -23,6 +23,7 @@
 //   Menu Esc / Guide / Back+Start, F1 cycle layout, F2 enhanced look, F11 fullscreen,
 //   F5 / F8 quick save / load state
 #include "albw_control.h"
+#include "albw_top_hud.h"
 #include "albw_utf8.h"
 #include "albw_crashlog.h"
 #include "albw_update.h"
@@ -464,7 +465,7 @@ int main(int argc, char** argv) {
     options.SaveDir = (userRoot / "save").string();
     SDL_Window* window = nullptr;
     options.Keyboard = [&window](const albw::KeyboardRequest& request) { return albw::AskForText(window, request); };
-    bool software = false, control = false, validation = false, originalHud = settings.OriginalHud;
+    bool software = false, control = false, validation = false, originalHud = false;
     bool selftest = false, console = false;
     int soakMinutes = 3;
     unsigned long afterPid = 0;  // --after: started by the updater, which is quitting
@@ -585,7 +586,16 @@ int main(int argc, char** argv) {
     userDir += static_cast<char>(fs::path::preferred_separator);
     albw_gpu::StartEmulatorLog(userDir);
 
-    options.HudLayoutPatch = !originalHud;
+    // `--original-hud`: the 3DS-like profile, without changing the settings.
+    auto hudProfile = [&]() -> const albw::HudProfile& {
+        return originalHud ? albw::HudPresets()[3] : settings.Hud;
+    };
+    {
+        const auto& profile = hudProfile();
+        options.HudPlaces = albw::TopHudPlaces(
+            profile,
+            albw::PlaceHud(profile, albw::DefaultHudSizes(albw::FittedMinimapScale(profile, settings.MinimapScale))));
+    }
     options.HideHearts = !settings.ShowHearts;
     options.HideEnergy = !settings.ShowEnergy;
     // The field HUD drawn from the game's own art (hardware renderer only).
@@ -854,8 +864,11 @@ int main(int argc, char** argv) {
             widescreen.SetAspect(
                 albw::ViewAspect(settings.Aspect, settings.Layout == albw::LayoutKind::Single, drawW, drawH));
             layout.ShowMinimap = settings.ShowMinimap;
-            layout.OriginalGameHud = originalHud;
-            layout.MinimapScale = settings.MinimapScale;
+            layout.HudProfile_ = hudProfile();
+            // The minimap as large as the player set it, or as the layout leaves room for.
+            const float minimapScale = albw::FittedMinimapScale(layout.HudProfile_, settings.MinimapScale);
+            layout.HudPlace = albw::PlaceHud(layout.HudProfile_, albw::DefaultHudSizes(minimapScale));
+            layout.MinimapScale = minimapScale;
             layout.MinimapOpacity = settings.MinimapOpacity;
             albw::SetTriggerPoint(settings.TriggerPoint);
             const int mode[3] = {settings.FullscreenWidth, settings.FullscreenHeight, settings.FullscreenRefresh};
@@ -969,6 +982,41 @@ int main(int argc, char** argv) {
             layout.TopStretch = widescreen.Frame(game.Process().Memory(), ui.Context == albw::UiContext::Field)
                                     ? widescreen.Stretch()
                                     : 1.0f;
+            // The game's own top-screen pieces (hearts, energy gauge, A
+            // prompt) where the HUD profile puts them, moved live; each steps
+            // aside for the message window when it's in its way, and the gauge
+            // shows only for a moment after it changes when the profile says so.
+            {
+                static albw::TopHud topHud;
+                static albw::TopHudOpacity shown;
+                static float lastEnergy = 0;
+                static bool energyKnown = false;
+                static int energyFrames = 1 << 20;
+                const auto& profile = layout.HudProfile_;
+                albw::TopHudOpacity target;
+                if (ui.MessageOpen) {
+                    const albw::HudBox window = albw::HudKeepOutBox(albw::HudKeepOut::MessageWindow);
+                    if (layout.HudPlace.Of(albw::HudPiece::Hearts).Overlaps(window)) target.Hearts = 0;
+                    if (layout.HudPlace.Of(albw::HudPiece::Energy).Overlaps(window)) target.Energy = 0;
+                    if (layout.HudPlace.Of(albw::HudPiece::Buttons).Overlaps(window)) target.A = 0;
+                }
+                if (profile.Brief[size_t(albw::HudPiece::Energy)]) {
+                    ++energyFrames;
+                    // Shown for 3 s after a change, fading over the last half second.
+                    target.Energy *= std::clamp((180 - energyFrames) / 30.0f, 0.0f, 1.0f);
+                }
+                auto step = [](float& v, float to) { v += std::clamp(to - v, -0.125f, 0.125f); };
+                step(shown.Hearts, target.Hearts);
+                step(shown.Energy, target.Energy);
+                step(shown.A, target.A);
+                if (topHud.Apply(game.Process().Memory(), ui.Scene, albw::TopHudPlaces(profile, layout.HudPlace),
+                                 shown)) {
+                    // The gauge's fill changed (the first reading isn't a change).
+                    if (energyKnown && topHud.Energy() != lastEnergy) energyFrames = 0;
+                    lastEnergy = topHud.Energy();
+                    energyKnown = true;
+                }
+            }
             albw_gpu::Screen thumb;
             const bool haveThumb = layout.Kind == albw::LayoutKind::Single && game.Gpu().ReadBottomThumbnail(&thumb);
             // Getting an item puts the item panel over the map with "equip it
@@ -1091,7 +1139,36 @@ int main(int argc, char** argv) {
                 if (!settings.ShowButtons) target.X = target.Y = target.B = 0;
                 layout.Hud.BellBlocked = panes.Valid && panes.BellBlocked;
                 if (ui.Mode != 13) target.Bell = 0;  // only mode 13 has Irene's bell
-                if (ui.MessageOpen) target.Rupees = target.Map = 0;  // make way for the message window
+                // Pieces in the message window's way step aside while it's
+                // open (with the default profile: the rupees and the map).
+                if (ui.MessageOpen) {
+                    const albw::HudBox window = albw::HudKeepOutBox(albw::HudKeepOut::MessageWindow);
+                    auto clear = [&](albw::HudPiece p) { return !layout.HudPlace.Of(p).Overlaps(window); };
+                    if (!clear(albw::HudPiece::Rupees)) target.Rupees = 0;
+                    if (!clear(albw::HudPiece::Minimap)) target.Map = 0;
+                    if (!clear(albw::HudPiece::Buttons)) target.X = target.Y = target.B = 0;
+                }
+                // Pieces the profile shows only for a moment: a few seconds
+                // after the rupees change, or the map's area or floor.
+                {
+                    static int lastRupees = -1, lastArea = -1;
+                    static uint64_t frame = 0, rupeesUntil = 0, mapUntil = 0;
+                    ++frame;
+                    constexpr uint64_t kBrief = 180;  // frames (3 s)
+                    const auto& pl = layout.Player;
+                    if (pl.RupeesValid && pl.Rupees != lastRupees) {
+                        if (lastRupees >= 0) rupeesUntil = frame + kBrief;
+                        lastRupees = pl.Rupees;
+                    }
+                    const int area = pl.Valid ? pl.Course * 64 + layout.DungeonRooms.LinkFloor : -1;
+                    if (area != lastArea) {
+                        if (area >= 0) mapUntil = frame + kBrief;
+                        lastArea = area;
+                    }
+                    const auto& brief = layout.HudProfile_.Brief;
+                    if (brief[size_t(albw::HudPiece::Rupees)] && frame > rupeesUntil) target.Rupees = 0;
+                    if (brief[size_t(albw::HudPiece::Minimap)] && frame > mapUntil) target.Map = 0;
+                }
                 albw::FadeHud(layout.Hud, target, 0.125f);
             }
         };
@@ -1335,8 +1412,13 @@ int main(int argc, char** argv) {
                 pointer.Wheel = mouseWheel;
                 mouseClicked = mouseMoved = false;
                 mouseWheel = 0;
+                // Under --control, the menu's clock is the frame count, so
+                // a replayed route draws the same frames (its animations
+                // and timeouts would follow the machine's speed otherwise).
+                static uint64_t controlFrames = 0;
                 const double now =
-                    std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+                    control ? double(++controlFrames) / 60.0
+                            : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
                 pauseHold = pause.Update(pressed, held, lx, ly, ui, fieldHud, layout.Player, game.Process().Memory(),
                                          now, pointer);
                 // The button that closed it (B, Start, A on Load...) stays
@@ -1595,7 +1677,7 @@ int main(int argc, char** argv) {
                     std::printf("ok\n");
                     return true;
                 }
-                if (cmd == "set") {  // set scale N (0 auto) | window W H | fullscreen 0/1 | filter N | packs 0/1 | vsync 0/1
+                if (cmd == "set") {  // set scale N (0 auto) | window W H | fullscreen 0/1 | filter N | packs 0/1 | vsync 0/1 | hud N
                     std::string key;
                     int value = 0;
                     args >> key >> value;
@@ -1617,6 +1699,20 @@ int main(int argc, char** argv) {
                     else if (key == "filter") settings.TextureFilter = value;
                     else if (key == "packs") settings.CustomTextures = value != 0;
                     else if (key == "vsync") settings.Vsync = value != 0;
+                    else if (key == "hud") {  // set hud N: preset N (0 Port default .. 3 3DS-like); -1 the player's
+                        static const albw::HudProfile players = settings.Hud;
+                        const auto& presets = albw::HudPresets();
+                        settings.Hud = value < 0 ? players : presets[size_t(std::min(value, int(presets.size()) - 1))];
+                    } else if (key == "hudspot") {  // set hudspot PIECE SPOT (indices, albw_hud_profile.h)
+                        int spot = 0;
+                        args >> spot;
+                        if (value >= 0 && value < albw::kHudPieceCount && spot >= 0 && spot < albw::kHudSpotCount) {
+                            settings.Hud.Spot[size_t(value)] = albw::HudSpot(spot);
+                            settings.Hud.Order[size_t(value)] = 255;
+                            settings.Hud.Preset = false;
+                            albw::NormalizeHudOrder(settings.Hud);
+                        }
+                    } else if (key == "minimap_scale") settings.MinimapScale = std::clamp(value / 100.0f, 0.6f, 1.6f);
                     applySettings();
                     std::printf("ok\n");
                     return true;

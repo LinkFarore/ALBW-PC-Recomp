@@ -100,10 +100,10 @@ Session::Session(const SessionOptions& options, const GpuFactory& makeGpu) {
         std::string patchError;
         if (patcher->Open(mManifest->RomFsImagePath, mManifest->RomFsImageOffset, mManifest->RomFsImageSize,
                           &patchError)) {
-            if (options.HudLayoutPatch || options.HideHearts || options.HideEnergy)
+            if (options.HudPlaces || options.HideHearts || options.HideEnergy)
                 std::fprintf(stderr, "[albw] %s\n",
-                             AddHudLayoutPatches(*patcher, options.HudLayoutPatch, options.HideHearts,
-                                                 options.HideEnergy)
+                             AddHudLayoutPatches(*patcher, options.HudPlaces ? &*options.HudPlaces : nullptr,
+                                                 options.HideHearts, options.HideEnergy)
                                  .c_str());
             // The game's own words for the port's menus, read before the text
             // patch replaces the archive they're in.

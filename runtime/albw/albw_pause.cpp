@@ -1193,7 +1193,7 @@ void PauseMenu::DrawDungeon(UiPainter& p, const PlayerState& player) const {
     const float left = view.X + (kBaseCentre - kBaseX0) * bs - art.Size / 2.0f * scale;
     const float top = view.Y + (kBaseCentre - kBaseY0) * bs - art.Size / 2.0f * scale;
     // A floor: its picture, the rooms not seen covered as the game covers
-    // them, the stairs and entrance, and Link where he is.  Every piece is
+    // them, the game's marks (stairs, chests, doors...), and Link where he is.  Every piece is
     // placed from one origin snapped to the pixel, so the covers meet the
     // floor's own edges exactly.
     auto drawFloor = [&](int index, float rise) {
@@ -1210,15 +1210,10 @@ void PauseMenu::DrawDungeon(UiPainter& p, const PlayerState& player) const {
             if (r.Floor == f.Floor && !mDungeon.RoomShown(r.Floor, r.Room)) at(r, kUnseenRoom);
         const float mark = std::clamp(17 * scale, 30.0f, 60.0f);
         for (const auto& icon : art.Icons) {
-            if (icon.Floor != f.Floor) continue;
-            bool shown = true;
-            for (int room : icon.Rooms) shown = shown && mDungeon.RoomShown(icon.Floor, room);
-            if (!shown) continue;
+            if (icon.Floor != f.Floor || !mDungeon.IconShown(icon)) continue;
             const auto [tx, tz] = art.TexelOf(icon.X, icon.Z, icon.ShiftX, icon.ShiftY);
-            const char* key = icon.Kind == DungeonIcon::What::StairUp     ? "MapIconStairUp"
-                              : icon.Kind == DungeonIcon::What::StairDown ? "MapIconStairDown"
-                                                                          : "MapIconEntrance";
-            p.Sprite(key, ox + v.S(tx * scale - mark / 2), oy + v.S(tz * scale - mark / 2), v.S(mark), v.S(mark));
+            const float m = mark * icon.Size();
+            p.SpriteFit(icon.Art(), ox + v.S(tx * scale - m / 2), oy + v.S(tz * scale - m / 2), v.S(m), v.S(m));
         }
         if (player.PositionValid && f.Floor == mDungeon.LinkFloor) {
             const auto [tx, tz] = art.TexelOf(player.PosX, player.PosZ);

@@ -37,6 +37,12 @@ constexpr float kSpread = 150.0f / 256.0f;
 // the game's code):
 constexpr uint32_t kManagerRooms = 0x40;
 constexpr uint32_t kRoomCount = 0x114, kRoomList = 0x118, kRoomSeen = 0x15C;  // u32, -> {s16 floor, s16 room}, bits
+// The dungeon's own flags (256 bits): the game's compass item sets bit 0
+// (USA code: the item switch at 0x344834, case 3, calls 0x1BB724), and the
+// touch screen's marks name the others (checked against the game's own
+// touch screen in the Dark Palace).
+constexpr uint32_t kRoomFlags = 0x11C;
+constexpr int kDungeonFlagKind = 3;
 // The room Link is in: MapMgr + 0x38 -> a table; its s16 at +0x15B40 picks
 // a 0x50C-byte record at +0x183C whose +0x46 is the floor (s8).
 constexpr uint32_t kManagerStage = 0x38, kStageIndex = 0x15B40, kStageRecords = 0x183C, kStageRecordSize = 0x50C,
@@ -151,7 +157,6 @@ std::string DungeonMaps::Load(RomFsPatcher& romfs, UiArtList& list) {
             continue;
         }
         const std::vector<uint8_t> bytes = romfs.Read(where->first, where->second);
-        std::vector<Image> roomPictures;
         for (const BchTexture& t : DecodeBchTextures(bytes.data(), bytes.size())) {
             int floor = 0, room = -1, x0, y0, x1, y1;
             if (t.Picture.Empty() || t.Picture.Width != t.Picture.Height || !ParseName(t.Name, &floor, &room))
@@ -171,51 +176,50 @@ std::string DungeonMaps::Load(RomFsPatcher& romfs, UiArtList& list) {
             piece.X = x0, piece.Y = y0, piece.W = x1 - x0 + 1, piece.H = y1 - y0 + 1;
             list.Drawn.emplace_back(piece.Key, Crop(picture, piece.X, piece.Y, piece.W, piece.H));
             pixels += size_t(piece.W) * piece.H;
-            if (room >= 0) roomPictures.push_back(list.Drawn.back().second);
             (room < 0 ? map.Floors : map.Rooms).push_back(std::move(piece));
         }
         if (map.Floors.empty()) {
             missing += (missing.empty() ? "" : ", ") + map.Name;
             continue;
         }
-        // The stairs and the entrance (the course's icons 4, 5 and 7: their
-        // ARG's first two numbers are the kind and the floor).
+        // The marks (the course's ICN list; DungeonIcon has the kinds).
         if (const auto course = romfs.Find("World/Byaml/" + map.Name + "_course.byaml")) {
             const std::vector<uint8_t> cb = romfs.Read(course->first, course->second);
             const ByamlNode root = ParseByaml(cb.data(), cb.size());
             const ByamlNode& icn = root["ICN"];
             for (size_t k = 0; k < icn.Size(); ++k) {
                 const ByamlNode& e = icn[k];
-                const int kind = int(e["ARG"][0].Number(-1)), floor = int(e["ARG"][1].Number());
+                if (e["ARG"].Size() < 8 || e["POS"].Size() < 3) continue;
+                auto arg = [&](size_t n) { return int(e["ARG"][n].Number()); };
+                const int kind = arg(0), floor = arg(1);
                 DungeonIcon icon;
-                if (kind == 4) icon.Kind = DungeonIcon::What::StairUp;
-                else if (kind == 5) icon.Kind = DungeonIcon::What::StairDown;
-                else if (kind == 7) icon.Kind = DungeonIcon::What::Entrance;
-                else continue;
-                if (!map.FloorPiece(floor) || e["POS"].Size() < 3) continue;
+                switch (kind) {
+                    case 0: icon.Kind = DungeonIcon::What::Chest; break;
+                    case 1: icon.Kind = DungeonIcon::What::Key; break;
+                    case 2: icon.Kind = DungeonIcon::What::LockedDoor; break;
+                    case 3: icon.Kind = DungeonIcon::What::BossDoor; break;
+                    case 4: icon.Kind = DungeonIcon::What::StairUp; break;
+                    case 5: icon.Kind = DungeonIcon::What::StairDown; break;
+                    case 7: icon.Kind = DungeonIcon::What::Entrance; break;
+                    case 8: icon.Kind = DungeonIcon::What::WarpPoint; break;
+                    default: continue;  // 9-12: the House of Gales' fans, the Swamp Palace's valves and others
+                }
+                if (!map.FloorPiece(floor)) continue;
                 icon.Floor = floor;
                 icon.X = e["POS"][0].Number(), icon.Z = e["POS"][2].Number();
                 icon.ShiftX = e["SCR"][0].Number(), icon.ShiftY = e["SCR"][1].Number();
-                const auto [tx, ty] = map.TexelOf(icon.X, icon.Z, icon.ShiftX, icon.ShiftY);
-                // The room it belongs to: the nearest outline on its floor
-                // within 10 texels (the marks sit on walls and doorways,
-                // just outside the rooms' outlines).
-                int best = -1, bestDistance = 10 * 10 + 1;
-                for (size_t r = 0; r < map.Rooms.size(); ++r) {
-                    const DungeonPiece& room = map.Rooms[r];
-                    if (room.Floor != floor) continue;
-                    for (int dy = -10; dy <= 10; ++dy)
-                        for (int dx = -10; dx <= 10; ++dx) {
-                            const int d = dx * dx + dy * dy, x = int(tx) + dx - room.X, y = int(ty) + dy - room.Y;
-                            if (d < bestDistance && x >= 0 && y >= 0 && x < room.W && y < room.H &&
-                                (roomPictures[r].At(x, y) >> 24) >= 0x80)
-                                bestDistance = d, best = room.Room;
-                        }
-                }
-                if (best >= 0) icon.Rooms.push_back(best);
+                icon.ShowKind = arg(4), icon.HideKind = arg(5), icon.ShowFlag = arg(6), icon.HideFlag = arg(7);
+                icon.NeedsCompass = kind <= 3;
                 map.Icons.push_back(std::move(icon));
             }
         }
+        // The stairs and the entrance under the other marks (a locked door
+        // at the top of the stairs covers their arrow, as on the touch
+        // screen).
+        std::stable_partition(map.Icons.begin(), map.Icons.end(), [](const DungeonIcon& i) {
+            return i.Kind == DungeonIcon::What::StairUp || i.Kind == DungeonIcon::What::StairDown ||
+                   i.Kind == DungeonIcon::What::Entrance;
+        });
         if (std::getenv("ALBW_DUNGEON_INFO"))
             for (const auto& f : map.Floors)
                 std::fprintf(stderr, "[albw] %s floor %d at %d,%d %dx%d\n", map.Name.c_str(), f.Floor, f.X, f.Y, f.W,
@@ -242,6 +246,31 @@ bool DungeonState::RoomShown(int floor, int room) const {
     return false;
 }
 
+const char* DungeonIcon::Art() const {
+    switch (Kind) {
+        case What::StairUp: return "MapIconStairUp";
+        case What::StairDown: return "MapIconStairDown";
+        case What::Entrance: return "MapIconEntrance";
+        case What::Chest: return "MapIconTreasureBox";
+        case What::Key: return "MapIconKey";
+        case What::LockedDoor: return "MapIconLockedDoor";
+        case What::BossDoor: return "MapIconBossDoor";
+        case What::WarpPoint: return "MapIconWarpPoint";
+    }
+    return "MapIconEntrance";
+}
+
+bool DungeonState::IconShown(const DungeonIcon& icon) const {
+    // A flag of another kind (the Hyrule Castle's warp points, kind 4) isn't
+    // read: such a mark stays hidden, and one it would hide stays shown.
+    auto flag = [&](int kind, int index) {
+        return kind == kDungeonFlagKind && index >= 0 && index < 256 && (Flags[size_t(index) / 32] >> (index % 32) & 1U);
+    };
+    if (icon.NeedsCompass && !Compass()) return false;
+    if (icon.ShowKind != 0 && !flag(icon.ShowKind, icon.ShowFlag)) return false;
+    return icon.HideKind == 0 || !flag(icon.HideKind, icon.HideFlag);
+}
+
 DungeonState ReadDungeonState(Oot3dNativeGame::NativeA32Memory& memory, bool withRooms) {
     DungeonState s;
     const RegionInfo& region = ActiveRegion();
@@ -266,6 +295,12 @@ DungeonState ReadDungeonState(Oot3dNativeGame::NativeA32Memory& memory, bool wit
         s.Rooms.push_back({int(int16_t(floor)), int(int16_t(room))});
         s.Seen.push_back(noRooms == 0 && (bits >> (i % 32) & 1) != 0);
     }
+    // Unread flags leave the marks that need them hidden, not the map.
+    for (size_t i = 0; withRooms && i < s.Flags.size(); ++i)
+        if (!memory.Read32(rooms + kRoomFlags + 4 * uint32_t(i), &s.Flags[i])) {
+            s.Flags = {};
+            break;
+        }
     // Link's floor.
     uint32_t stages = 0;
     uint16_t index = 0, floor = 0;

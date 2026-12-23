@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.9.9 (2026-12-22)
+
+- **HUD profiles** (Esc > HUD). Put the hearts, the energy gauge, the rupees, the item
+  buttons and the minimap in any corner or edge middle, with a preview above the
+  choices. Four ready-made profiles: *Port default*, *Classic Zelda* (energy and rupees
+  top-left, hearts and buttons top-right), *Minimal* (the rupees, energy gauge and map
+  show for a few seconds when they change) and *3DS-like* (hearts and energy gauge
+  bottom-left, buttons bottom-right). Save your own under a name. Pieces never overlap:
+  each keeps the room it needs at its largest, and a spot that's full can't be chosen.
+  Pieces in the message window's way step aside while it's open. The hearts and energy
+  gauge move at once, no restart needed.
+- **The minimap is never drawn over another piece.** At its largest it could cover the
+  A prompt under the item buttons; now it's drawn as large as the layout has room for
+  (your size setting is kept for layouts with more room).
+- **For developers: a route replay test** (`tools/routes/route_check.py`). Replays
+  recorded inputs from a save state and checks every checkpoint's screens and game
+  memory against a known-good run: the port is deterministic, so they must match exactly.
+- **Dungeon maps show chests, keys and doors once you have the compass**, as the touch
+  screen does: treasure chests not yet opened, keys, locked doors and the boss door, on
+  the minimap and the pause menu's Map page. Each mark goes away when you open the chest
+  or unlock the door. Warp points show once they're active.
+- **Stairs show on rooms you haven't been in yet**, as on the touch screen (they were
+  hidden until you'd seen the room).
+
 ## 0.9.8 (2026-12-21)
 
 - **The title's "Press A" prompt is centred** under the logo, in line with the copyright
