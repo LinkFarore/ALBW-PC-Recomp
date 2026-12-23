@@ -53,9 +53,35 @@ struct PictureSettings {
     float Brightness = 0, Contrast = 1, Saturation = 1, Gamma = 1;
     int ColorFilter = 0;
     bool Fxaa = false;
+    // Original 3DS sharpness: the 3DS screens are enlarged with crisp pixel
+    // edges (each 3DS pixel a sharp square, its edge blended over one window
+    // pixel), for a 3D drawn at the 3DS's own 400x240.
+    bool Sharp = false;
     bool Neutral() const {
         return Brightness == 0 && Contrast == 1 && Saturation == 1 && Gamma == 1 && ColorFilter == 0;
     }
+};
+
+// Screen filters over the whole window (game, HUD and the port's menu),
+// on the 3DS's pixel grid (that of the top screen as shown, or the bottom
+// screen's when the top one isn't): a look (0 off, 1 scanlines, 2 LCD grid,
+// 3 CRT) at Strength 0.25..1, the 3DS screen's colours (Colours 1) and a
+// glow around bright parts (0 off, 1 soft, 2 strong).
+struct ScreenFilter {
+    int Look = 0;
+    float Strength = 0.75f;
+    int Colours = 0;
+    int Glow = 0;
+    bool Active() const { return Look != 0 || Colours != 0 || Glow != 0; }
+};
+
+// A before/after picture of the filters (the menu's preview), in window
+// pixels: the middle of the game's picture, enlarged until a 3DS pixel is
+// about 9 window pixels; the left half as drawn, the right half filtered.
+struct FilterPreview {
+    float X = 0, Y = 0, W = 0, H = 0;  // W 0: none
+    // Only this part of it is shown (the menu's scrolled view).
+    float ClipX0 = 0, ClipY0 = 0, ClipX1 = 1e9f, ClipY1 = 1e9f;
 };
 
 // ScreenQuad::Screen for the port's own art (Gpu::SetUiAtlas).
@@ -88,6 +114,7 @@ struct ScreenLayout {
     // and a soft vignette.  The game's own lighting is unchanged.
     float Enhance = 0;
     PictureSettings Picture;  // brightness, colour filter, FXAA (see PictureSettings)
+    ScreenFilter Filter;      // scanlines, LCD grid, CRT, colours, glow (Vulkan only)
 };
 
 // A native window for a hardware backend.
@@ -181,6 +208,8 @@ public:
         bool CustomTextures = false;
     };
     virtual void SetLiveOptions(const LiveOptions& options) { (void)options; }
+    // The menu's filter preview for the frames that follow (W 0: none).
+    virtual void SetFilterPreview(const FilterPreview& preview) { (void)preview; }
     // Draws Dear ImGui's current draw data (ImGui::GetDrawData()) over every
     // presented frame.  The frontend owns the ImGui context and calls
     // ImGui::Render() before each frame; the backend is done reading the draw

@@ -61,11 +61,26 @@ struct ComposeConstants {
     float Quad[4];      // x, y, w, h in window pixels (mask frame)
     float Color[4];     // solid colour (premultiplied by nothing)
     float Params[4];    // opacity, radius, softness, enhance
-    int32_t IParams[4]; // screen (-1 solid), mask, colour filter, flags (1 FXAA, 2 adjusted, 4 filter only)
+    int32_t IParams[4]; // screen (-1 solid), mask, colour filter, flags (1 FXAA, 2 adjusted, 4 filter only, 8 sharp)
     float Adjust[4];    // brightness, contrast, saturation, gamma
     float UvRect[4];    // FXAA: the screen's part of its texture (u0, v0, u1, v1), samples kept inside
 };
 static_assert(sizeof(ComposeConstants) == 112);
+
+// The screen filter pass (ScreenFilter): the window drawn into two pictures
+// of its own (the game with its HUD, then the port's menu over nothing), and
+// one full-window pass puts them together and filters them.
+struct FilterConstants {
+    float Window[4];   // width, height, glow level (mip), glow amount
+    float Grid[4];     // the 3DS pixel grid: origin x, y; window pixels per 3DS pixel across, down
+    float Area[4];     // the game's picture (x, y, w, h): the CRT's corners
+    float Preview[4];  // the menu's before/after picture (x, y, w, h; w 0: none)
+    float Source[4];   // its source: centre x, y in the window; zoom; the split's x
+    float Params[4];   // strength, -, -, -
+    int32_t Mode[4];   // look (0 off, 1 scanlines, 2 LCD grid, 3 CRT), colours (1 the 3DS's), flags (1 glow), -
+    float Clip[4];     // the part of the preview shown (x0, y0, x1, y1)
+};
+static_assert(sizeof(FilterConstants) == 128);
 
 constexpr std::string_view kComposeVert = R"(#version 450 core
 layout(location = 0) in vec2 in_pos;
@@ -77,6 +92,137 @@ layout(push_constant, std140) uniform Compose {
 void main() {
     v_uv = in_uv;
     gl_Position = vec4(in_pos * pc.viewport.zw * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+
+constexpr std::string_view kFilterVert = R"(#version 450 core
+void main() {
+    vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2);
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+
+// Written for the port (no shader code copied): the looks follow the 3DS's
+// pixel grid as the window shows it and keep the picture's brightness (each
+// pattern is divided by its own mean); they fade out where a 3DS pixel is
+// under 3 window pixels, too small for the pattern to show cleanly.
+constexpr std::string_view kFilterFrag = R"(#version 450 core
+layout(location = 0) out vec4 out_color;
+layout(set = 0, binding = 0) uniform sampler2D tex[4];  // the game (with its glow levels), the menu
+layout(push_constant, std140) uniform Filter {
+    vec4 win; vec4 grid; vec4 area; vec4 prev; vec4 src; vec4 params; ivec4 mode; vec4 clip;
+} pc;
+const vec3 kLuma = vec3(0.299, 0.587, 0.114);
+
+vec3 game(vec2 q) {
+    ivec2 i = clamp(ivec2(floor(q)), ivec2(0), ivec2(pc.win.xy) - 1);
+    return texelFetch(tex[0], i, 0).rgb;
+}
+float erfApprox(float x) {
+    float t = 1.0 + x * (0.278393 + x * (0.230389 + x * (0.000972 + x * 0.078108)));
+    t *= t;
+    return 1.0 - 1.0 / (t * t);
+}
+// A scanline's beam across one 3DS row (fy 0..1), wider where the picture is
+// bright, widened by a window pixel's own height (aa, in rows), and divided
+// by its mean over the row.
+float beam(float fy, float luma, float aa, float lo, float hi) {
+    float s = mix(lo, hi, luma);
+    s = sqrt(s * s + aa * aa / 12.0);
+    float d = fy - 0.5;
+    float b = exp(-0.5 * d * d / (s * s));
+    float mean = s * 2.5066283 * erfApprox(0.5 / (s * 1.4142136));
+    return b / mean;
+}
+// 1 inside a 3DS pixel, 0 in the gap between two (gap: its width in pixels).
+float cell(float t, float gap, float aa) {
+    float e = min(t, 1.0 - t);
+    return smoothstep(0.5 * gap - 0.5 * aa, 0.5 * gap + 0.5 * aa, e);
+}
+vec3 look(vec3 c, vec2 q, vec2 p, float zoom) {
+    int kind = pc.mode.x;
+    if (kind == 0) return c;
+    vec2 f = fract((q - pc.grid.xy) / pc.grid.zw);
+    vec2 cellPx = pc.grid.zw * zoom;  // a 3DS pixel's size on the screen
+    vec2 aa = 1.0 / cellPx;           // a window pixel, in 3DS pixels
+    float k = pc.params.x * smoothstep(2.0, 3.0, min(cellPx.x, cellPx.y));
+    float luma = dot(c, kLuma);
+    if (kind == 1) return c * mix(1.0, beam(f.y, luma, aa.y, 0.22, 0.36), k);
+    if (kind == 2) {
+        // The LCD's dark gaps between pixels (never black), then each
+        // pixel's red, green and blue stripes once they're big enough.
+        const float gap = 0.2, gapLight = 0.3;
+        float m = mix(gapLight, 1.0, cell(f.x, gap, aa.x) * cell(f.y, gap, aa.y));
+        float mean = 1.0 - (1.0 - gapLight) * (1.0 - (1.0 - gap) * (1.0 - gap));
+        vec3 r = c * mix(1.0, m / mean, k);
+        float sub = smoothstep(5.0, 8.0, cellPx.x) * 0.22 * k;
+        vec3 stripes = 1.0 + cos(6.2831853 * (f.x - vec3(1.0, 3.0, 5.0) / 6.0));
+        return r * mix(vec3(1.0), stripes, sub);
+    }
+    // CRT: the beam's rows, an aperture grille every 3 window columns, darker corners.
+    vec3 r = c * mix(1.0, beam(f.y, luma, aa.y, 0.16, 0.32), k);
+    float dim = 1.0 - 0.45 * k;
+    int col = int(mod(floor(p.x), 3.0));
+    vec3 grille = vec3(col == 0 ? 1.0 : dim, col == 1 ? 1.0 : dim, col == 2 ? 1.0 : dim);
+    r *= grille * (3.0 / (1.0 + 2.0 * dim));
+    vec2 u = (q - pc.area.xy) / pc.area.zw - 0.5;
+    r *= 1.0 - 0.3 * k * smoothstep(0.8, 1.42, length(u * 2.0));
+    return r;
+}
+// The 3DS screen's colours: a smaller range than a PC monitor's (red and
+// green paler, blue nearly the same), a slightly cool white and the backlight
+// showing through black.  Set by eye from published descriptions of the
+// screens; in linear light.
+vec3 colours3ds(vec3 c) {
+    vec3 lin = pow(clamp(c, 0.0, 1.0), vec3(2.2));
+    const mat3 m = mat3(0.84, 0.12, 0.04,   // where pure red lands
+                        0.14, 0.82, 0.06,   // green
+                        0.02, 0.06, 0.90);  // blue
+    lin = m * lin * vec3(0.96, 0.98, 1.0);
+    lin = lin * (1.0 - 0.0025) + 0.0025;
+    return pow(lin, vec3(1.0 / 2.2));
+}
+// Light from bright parts spread around them (the game's picture only).
+vec3 glow(vec2 q) {
+    float lod = pc.win.z;
+    vec2 uv = q / pc.win.xy, o = exp2(lod) / pc.win.xy;
+    vec3 b = 0.4 * textureLod(tex[0], uv, lod).rgb +
+             0.15 * (textureLod(tex[0], uv + o, lod).rgb + textureLod(tex[0], uv - o, lod).rgb +
+                     textureLod(tex[0], uv + vec2(o.x, -o.y), lod).rgb + textureLod(tex[0], uv + vec2(-o.x, o.y), lod).rgb);
+    // Only the bright parts (sword, lights, sparkles) give light.
+    return b * smoothstep(0.55, 1.0, dot(b, kLuma));
+}
+void main() {
+    vec2 p = gl_FragCoord.xy;
+    vec2 q = p;
+    float zoom = 1.0;
+    bool filtered = true, preview = false;
+    if (pc.prev.z > 0.0 && all(greaterThanEqual(p, max(pc.prev.xy, pc.clip.xy))) &&
+        all(lessThan(p, min(pc.prev.xy + pc.prev.zw, pc.clip.zw)))) {
+        preview = true;
+        zoom = pc.src.z;
+        q = pc.src.xy + (p - (pc.prev.xy + 0.5 * pc.prev.zw)) / zoom;
+        filtered = p.x >= pc.src.w;
+        if (abs(p.x - pc.src.w) < 1.0) {
+            out_color = vec4(0.93, 0.78, 0.36, 1.0);  // the split
+            return;
+        }
+    }
+    vec3 c = game(q);
+    if (filtered && pc.mode.x == 3) {
+        float h = 0.5 * pc.grid.z;  // the beam's spread along a row
+        c = 0.5 * c + 0.25 * (game(q - vec2(h, 0.0)) + game(q + vec2(h, 0.0)));
+    }
+    if (filtered && (pc.mode.z & 1) != 0) c = 1.0 - (1.0 - c) * (1.0 - pc.win.w * glow(q));  // screen blend
+    if (!preview) {
+        vec4 m = texelFetch(tex[1], ivec2(p), 0);  // premultiplied
+        c = c * (1.0 - m.a) + m.rgb;
+    }
+    if (filtered) {
+        if (pc.mode.y == 1) c = colours3ds(c);
+        c = look(c, q, p, zoom);
+    }
+    out_color = vec4(clamp(c, 0.0, 1.0), 1.0);
 }
 )";
 
@@ -157,6 +303,15 @@ float shape() {
     }
     return 1.0;
 }
+// Original 3DS sharpness: each texel a crisp square, its edge blended over
+// the one window pixel it falls in (any scale, even a stretched one).
+vec2 sharpUv(vec2 uv, vec2 size) {
+    vec2 t = uv * size - 0.5;
+    vec2 i = floor(t);
+    vec2 w = max(fwidth(t), vec2(1e-4));
+    vec2 f = clamp((t - i - 0.5) / w + 0.5, 0.0, 1.0);
+    return (i + f + 0.5) / size;
+}
 void main() {
     vec4 c;
     if (pc.iparams.x < 0) {
@@ -172,9 +327,15 @@ void main() {
     } else {
         vec3 rgb;
         bool smooth_ = (pc.iparams.w & 1) != 0;
-        if (pc.iparams.x == 0) rgb = smooth_ ? fxaa(screens[0], v_uv) : texture(screens[0], v_uv).rgb;
-        else if (pc.iparams.x == 1) rgb = smooth_ ? fxaa(screens[1], v_uv) : texture(screens[1], v_uv).rgb;
-        else rgb = smooth_ ? fxaa(screens[2], v_uv) : texture(screens[2], v_uv).rgb;
+        vec2 uv = v_uv;
+        if ((pc.iparams.w & 8) != 0) {
+            ivec2 size = pc.iparams.x == 0 ? textureSize(screens[0], 0)
+                       : pc.iparams.x == 1 ? textureSize(screens[1], 0) : textureSize(screens[2], 0);
+            uv = sharpUv(uv, vec2(size));
+        }
+        if (pc.iparams.x == 0) rgb = smooth_ ? fxaa(screens[0], uv) : texture(screens[0], uv).rgb;
+        else if (pc.iparams.x == 1) rgb = smooth_ ? fxaa(screens[1], uv) : texture(screens[1], uv).rgb;
+        else rgb = smooth_ ? fxaa(screens[2], uv) : texture(screens[2], uv).rgb;
         float k = pc.params.w;
         if (k > 0.0) {
             rgb = mix(rgb, rgb * rgb * (3.0 - 2.0 * rgb), 0.45 * k);           // contrast (S-curve)
@@ -310,6 +471,12 @@ public:
         device.destroyShaderModule(mFragmentShader);
         device.destroyPipeline(mPipeline);
         for (auto& sampler : mSamplers) device.destroySampler(sampler);
+        if (mMipSampler) device.destroySampler(mMipSampler);
+        if (mFilterPipeline) device.destroyPipeline(mFilterPipeline);
+        if (mFilterVert) device.destroyShaderModule(mFilterVert);
+        if (mFilterFrag) device.destroyShaderModule(mFilterFrag);
+        DestroyTarget(mGameTarget);
+        DestroyTarget(mMenuTarget);
         for (auto& t : mThumbs) {
             if (t.buffer) vmaDestroyBuffer(mInstance.GetAllocator(), t.buffer, t.bufferAllocation);
             if (t.frame.image) {
@@ -326,6 +493,7 @@ public:
     }
 
     void SetLayout(const ScreenLayout& layout) override { mLayout = layout; }
+    void SetFilterPreview(const FilterPreview& preview) override { mPreview = preview; }
 
     void AddReplacementTexture(const std::vector<uint8_t>& guestBytes, uint32_t guestWidth, uint32_t guestHeight,
                                uint32_t width, uint32_t height, std::vector<uint8_t> rgba) override {
@@ -681,6 +849,10 @@ private:
             std::fprintf(stderr, "[gpu] compositor shaders failed to compile\n");
             std::abort();
         }
+        // The screen filters are optional: without them the picture is drawn as before.
+        mFilterVert = Compile(kFilterVert, vk::ShaderStageFlagBits::eVertex, device);
+        mFilterFrag = Compile(kFilterFrag, vk::ShaderStageFlagBits::eFragment, device);
+        if (!mFilterVert || !mFilterFrag) std::fprintf(stderr, "[gpu] screen filter shaders failed to compile\n");
         for (size_t i = 0; i < mSamplers.size(); i++) {
             const vk::Filter filter = i == 0 ? vk::Filter::eLinear : vk::Filter::eNearest;
             mSamplers[i] = device.createSampler({
@@ -694,6 +866,19 @@ private:
                 .borderColor = vk::BorderColor::eIntOpaqueBlack,
             });
         }
+        // The filter pass's glow reads the game's picture at its smaller levels.
+        mMipSampler = device.createSampler({
+            .magFilter = vk::Filter::eLinear,
+            .minFilter = vk::Filter::eLinear,
+            .mipmapMode = vk::SamplerMipmapMode::eLinear,
+            .addressModeU = vk::SamplerAddressMode::eClampToEdge,
+            .addressModeV = vk::SamplerAddressMode::eClampToEdge,
+            .maxAnisotropy = 1.0f,
+            .compareOp = vk::CompareOp::eAlways,
+            .minLod = 0.0f,
+            .maxLod = VK_LOD_CLAMP_NONE,
+            .borderColor = vk::BorderColor::eIntOpaqueBlack,
+        });
     }
 
     void BuildPipelines() {
@@ -772,10 +957,56 @@ private:
             std::abort();
         }
         mPipeline = pipeline;
+        BuildFilterPipeline(info);
+    }
+
+    // The screen filter pass: one full-window triangle, no blending, the
+    // compositor's descriptor layout (the game's and the menu's pictures).
+    void BuildFilterPipeline(vk::GraphicsPipelineCreateInfo info) {
+        if (!mFilterVert || !mFilterFrag) return;
+        const vk::PushConstantRange pushRange = {
+            .stageFlags = vk::ShaderStageFlagBits::eFragment, .offset = 0, .size = sizeof(FilterConstants)};
+        const auto setLayout = mPresentHeap.Layout();
+        mFilterLayout = mInstance.GetDevice().createPipelineLayoutUnique({
+            .setLayoutCount = 1,
+            .pSetLayouts = &setLayout,
+            .pushConstantRangeCount = 1,
+            .pPushConstantRanges = &pushRange,
+        });
+        const vk::PipelineVertexInputStateCreateInfo vertexInput = {};
+        const vk::PipelineInputAssemblyStateCreateInfo inputAssembly = {.topology =
+                                                                             vk::PrimitiveTopology::eTriangleList};
+        const vk::PipelineColorBlendAttachmentState blend = {
+            .blendEnable = false,
+            .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+                              vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
+        };
+        const vk::PipelineColorBlendStateCreateInfo colorBlend = {.attachmentCount = 1, .pAttachments = &blend};
+        const std::array stages = {
+            vk::PipelineShaderStageCreateInfo{
+                .stage = vk::ShaderStageFlagBits::eVertex, .module = mFilterVert, .pName = "main"},
+            vk::PipelineShaderStageCreateInfo{
+                .stage = vk::ShaderStageFlagBits::eFragment, .module = mFilterFrag, .pName = "main"},
+        };
+        info.pStages = stages.data();
+        info.pVertexInputState = &vertexInput;
+        info.pInputAssemblyState = &inputAssembly;
+        info.pColorBlendState = &colorBlend;
+        info.layout = *mFilterLayout;
+        const auto [result, pipeline] = mInstance.GetDevice().createGraphicsPipeline({}, info);
+        if (result != vk::Result::eSuccess) {
+            std::fprintf(stderr, "[gpu] unable to build the screen filter pipeline\n");
+            return;
+        }
+        mFilterPipeline = pipeline;
     }
 
     // ---- Drawing ----
     void Draw(Frame* frame, const ScreenLayout& layout, bool linear, bool overlay = false) {
+        // The window's frames go through the screen filters when one is on;
+        // readbacks of a single screen and the thumbnail never do.
+        const bool filtering = overlay && layout.Filter.Active() && mFilterPipeline && layout.Width >= 16 &&
+                               layout.Height >= 16 && EnsureFilterTargets(layout.Width, layout.Height);
         const auto sampler = mSamplers[linear ? 0 : 1];
         const auto set = mPresentHeap.Commit();
         for (u32 i = 0; i < mScreens.size(); i++) mUpdateQueue.AddImageSampler(set, 0, i, mScreens[i].image_view, sampler);
@@ -784,20 +1015,16 @@ private:
         mUpdateQueue.AddImageSampler(set, 0, 3, mUiAtlas.view ? mUiAtlas.view : mScreens[0].image_view, mSamplers[0]);
         mRenderManager.EndRendering();
         const vk::ClearColorValue clear{.float32 = std::array{0.0f, 0.0f, 0.0f, 1.0f}};
-        mScheduler.Record([this, frame, set, clear, w = layout.Width, h = layout.Height,
-                           renderpass = mPresentWindow.Renderpass()](vk::CommandBuffer cmdbuf) {
-            cmdbuf.setViewport(0, vk::Viewport{0.0f, 0.0f, float(w), float(h), 0.0f, 1.0f});
-            cmdbuf.setScissor(0, vk::Rect2D{{0, 0}, {w, h}});
-            const vk::ClearValue clearValue{.color = clear};
-            cmdbuf.beginRenderPass(
-                {
-                    .renderPass = renderpass,
-                    .framebuffer = frame->framebuffer,
-                    .renderArea = vk::Rect2D{{0, 0}, {frame->width, frame->height}},
-                    .clearValueCount = 1,
-                    .pClearValues = &clearValue,
-                },
-                vk::SubpassContents::eInline);
+        if (filtering)
+            // Last frame's filter pass may still be reading these pictures.
+            mScheduler.Record([](vk::CommandBuffer cmdbuf) {
+                cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eFragmentShader,
+                                       vk::PipelineStageFlagBits::eColorAttachmentOutput |
+                                           vk::PipelineStageFlagBits::eTransfer,
+                                       {}, {}, {}, {});
+            });
+        BeginPass(filtering ? mGameTarget.framebuffer : frame->framebuffer, layout.Width, layout.Height, clear);
+        mScheduler.Record([this, set](vk::CommandBuffer cmdbuf) {
             cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, mPipeline);
             cmdbuf.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *mPipelineLayout, 0, set, {});
         });
@@ -811,20 +1038,245 @@ private:
                 DrawQuad(quad.Screen < 0 ? -1 : quad.Screen == 0 ? 0 : quad.Screen == kUiAtlas ? 3 : 2, quad.Rect,
                          quad.Color);
             }
-        // The menu, over everything (same render pass and framebuffer size).
-        mOverlayDrawn = false;
-        if (overlay && mOverlay) {
-            ImDrawData* data = ImGui::GetDrawData();
-            // Only a frame built for this framebuffer size (not one from
-            // before a resize).
-            if (data && data->Valid && data->CmdListsCount > 0 &&
-                std::lround(data->DisplaySize.x * data->FramebufferScale.x) == long(layout.Width) &&
-                std::lround(data->DisplaySize.y * data->FramebufferScale.y) == long(layout.Height)) {
-                mOverlayDrawn = true;
-                mScheduler.Record([data](vk::CommandBuffer cmdbuf) { ImGui_ImplVulkan_RenderDrawData(data, cmdbuf); });
-            }
+        if (!filtering) {
+            DrawOverlay(overlay, layout);  // the menu, over everything (same render pass)
+            mScheduler.Record([](vk::CommandBuffer cmdbuf) { cmdbuf.endRenderPass(); });
+            return;
         }
         mScheduler.Record([](vk::CommandBuffer cmdbuf) { cmdbuf.endRenderPass(); });
+        const bool glow = layout.Filter.Glow > 0 && mGameTarget.levels > 1;
+        FinishGamePicture(glow);
+        // The menu on its own, over nothing (premultiplied: ImGui's blending
+        // over a clear picture adds up that way).
+        BeginPass(mMenuTarget.framebuffer, layout.Width, layout.Height,
+                  vk::ClearColorValue{.float32 = std::array{0.0f, 0.0f, 0.0f, 0.0f}});
+        DrawOverlay(overlay, layout);
+        mScheduler.Record([image = mMenuTarget.image](vk::CommandBuffer cmdbuf) {
+            cmdbuf.endRenderPass();
+            cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eColorAttachmentOutput,
+                                   vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {},
+                                   LayoutBarrier(image, 0, 1, vk::ImageLayout::eTransferSrcOptimal,
+                                                 vk::ImageLayout::eShaderReadOnlyOptimal,
+                                                 vk::AccessFlagBits::eColorAttachmentWrite,
+                                                 vk::AccessFlagBits::eShaderRead));
+        });
+        // The filter pass, into the frame.
+        const auto filterSet = mPresentHeap.Commit();
+        mUpdateQueue.AddImageSampler(filterSet, 0, 0, glow ? mGameTarget.viewAll : mGameTarget.view, mMipSampler);
+        mUpdateQueue.AddImageSampler(filterSet, 0, 1, mMenuTarget.view, mSamplers[1]);
+        mUpdateQueue.AddImageSampler(filterSet, 0, 2, mGameTarget.view, mSamplers[1]);
+        mUpdateQueue.AddImageSampler(filterSet, 0, 3, mMenuTarget.view, mSamplers[1]);
+        const FilterConstants fc = MakeFilterConstants(layout, glow);
+        BeginPass(frame->framebuffer, layout.Width, layout.Height, clear);
+        mScheduler.Record([this, filterSet, fc](vk::CommandBuffer cmdbuf) {
+            cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, mFilterPipeline);
+            cmdbuf.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *mFilterLayout, 0, filterSet, {});
+            cmdbuf.pushConstants(*mFilterLayout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(fc), &fc);
+            cmdbuf.draw(3, 1, 0, 0);
+            cmdbuf.endRenderPass();
+        });
+    }
+
+    void BeginPass(vk::Framebuffer framebuffer, u32 w, u32 h, vk::ClearColorValue clear) {
+        mScheduler.Record([framebuffer, w, h, clear, renderpass = mPresentWindow.Renderpass()](vk::CommandBuffer cmdbuf) {
+            cmdbuf.setViewport(0, vk::Viewport{0.0f, 0.0f, float(w), float(h), 0.0f, 1.0f});
+            cmdbuf.setScissor(0, vk::Rect2D{{0, 0}, {w, h}});
+            const vk::ClearValue clearValue{.color = clear};
+            cmdbuf.beginRenderPass(
+                {
+                    .renderPass = renderpass,
+                    .framebuffer = framebuffer,
+                    .renderArea = vk::Rect2D{{0, 0}, {w, h}},
+                    .clearValueCount = 1,
+                    .pClearValues = &clearValue,
+                },
+                vk::SubpassContents::eInline);
+        });
+    }
+
+    // Dear ImGui's draw data (the port's menu), into the pass being recorded.
+    void DrawOverlay(bool overlay, const ScreenLayout& layout) {
+        mOverlayDrawn = false;
+        if (!overlay || !mOverlay) return;
+        ImDrawData* data = ImGui::GetDrawData();
+        // Only a frame built for this framebuffer size (not one from before a resize).
+        if (data && data->Valid && data->CmdListsCount > 0 &&
+            std::lround(data->DisplaySize.x * data->FramebufferScale.x) == long(layout.Width) &&
+            std::lround(data->DisplaySize.y * data->FramebufferScale.y) == long(layout.Height)) {
+            mOverlayDrawn = true;
+            mScheduler.Record([data](vk::CommandBuffer cmdbuf) { ImGui_ImplVulkan_RenderDrawData(data, cmdbuf); });
+        }
+    }
+
+    static vk::ImageMemoryBarrier LayoutBarrier(vk::Image image, u32 level, u32 count, vk::ImageLayout from,
+                                                vk::ImageLayout to, vk::AccessFlags src, vk::AccessFlags dst) {
+        return {
+            .srcAccessMask = src,
+            .dstAccessMask = dst,
+            .oldLayout = from,
+            .newLayout = to,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = image,
+            .subresourceRange = {vk::ImageAspectFlagBits::eColor, level, count, 0, 1},
+        };
+    }
+
+    // The game's picture after its pass: its smaller levels for the glow
+    // (each half the one before), then all of it ready for the filter pass.
+    void FinishGamePicture(bool glow) {
+        mScheduler.Record([image = mGameTarget.image, w = mGameTarget.width, h = mGameTarget.height,
+                           levels = glow ? mGameTarget.levels : 1u](vk::CommandBuffer cmdbuf) {
+            using L = vk::ImageLayout;
+            using A = vk::AccessFlagBits;
+            using S = vk::PipelineStageFlagBits;
+            if (levels > 1) {
+                cmdbuf.pipelineBarrier(S::eColorAttachmentOutput, S::eTransfer, {}, {}, {},
+                                       LayoutBarrier(image, 0, 1, L::eTransferSrcOptimal, L::eTransferSrcOptimal,
+                                                     A::eColorAttachmentWrite, A::eTransferRead));
+                for (u32 i = 1; i < levels; ++i) {
+                    const int32_t sw = int32_t(std::max(1u, w >> (i - 1))), sh = int32_t(std::max(1u, h >> (i - 1)));
+                    const int32_t dw = int32_t(std::max(1u, w >> i)), dh = int32_t(std::max(1u, h >> i));
+                    cmdbuf.pipelineBarrier(S::eTopOfPipe, S::eTransfer, {}, {}, {},
+                                           LayoutBarrier(image, i, 1, L::eUndefined, L::eTransferDstOptimal, {},
+                                                         A::eTransferWrite));
+                    const vk::ImageBlit blit = {
+                        .srcSubresource = {vk::ImageAspectFlagBits::eColor, i - 1, 0, 1},
+                        .srcOffsets = std::array{vk::Offset3D{0, 0, 0}, vk::Offset3D{sw, sh, 1}},
+                        .dstSubresource = {vk::ImageAspectFlagBits::eColor, i, 0, 1},
+                        .dstOffsets = std::array{vk::Offset3D{0, 0, 0}, vk::Offset3D{dw, dh, 1}},
+                    };
+                    cmdbuf.blitImage(image, L::eTransferSrcOptimal, image, L::eTransferDstOptimal, blit,
+                                     vk::Filter::eLinear);
+                    cmdbuf.pipelineBarrier(S::eTransfer, S::eTransfer, {}, {}, {},
+                                           LayoutBarrier(image, i, 1, L::eTransferDstOptimal, L::eTransferSrcOptimal,
+                                                         A::eTransferWrite, A::eTransferRead));
+                }
+            }
+            cmdbuf.pipelineBarrier(S::eColorAttachmentOutput | S::eTransfer, S::eFragmentShader, {}, {}, {},
+                                   LayoutBarrier(image, 0, levels, L::eTransferSrcOptimal, L::eShaderReadOnlyOptimal,
+                                                 A::eColorAttachmentWrite | A::eTransferWrite, A::eShaderRead));
+        });
+    }
+
+    // The 3DS pixel grid, the preview and the look for the filter pass.
+    FilterConstants MakeFilterConstants(const ScreenLayout& layout, bool glow) const {
+        FilterConstants fc{};
+        const bool top = layout.Top.W > 0;
+        const ScreenRect& r = top ? layout.Top : layout.Bottom;
+        const float cols = top ? 400.0f : 320.0f, rows = 240.0f;
+        const float spanX = std::max(r.SrcX1 - r.SrcX0, 1e-3f), spanY = std::max(r.SrcY1 - r.SrcY0, 1e-3f);
+        float px = r.W > 0 ? r.W / (cols * spanX) : 1.0f, py = r.H > 0 ? r.H / (rows * spanY) : 1.0f;
+        px = std::max(px, 0.25f), py = std::max(py, 0.25f);
+        fc.Grid[0] = r.X - r.SrcX0 * cols * px, fc.Grid[1] = r.Y - r.SrcY0 * rows * py;
+        fc.Grid[2] = px, fc.Grid[3] = py;
+        fc.Area[0] = r.X, fc.Area[1] = r.Y, fc.Area[2] = std::max(r.W, 1.0f), fc.Area[3] = std::max(r.H, 1.0f);
+        const float cell = std::min(px, py);
+        fc.Window[0] = float(layout.Width), fc.Window[1] = float(layout.Height);
+        fc.Window[2] = std::clamp(std::log2(cell * 2.0f), 0.0f, float(mGameTarget.levels - 1));
+        fc.Window[3] = layout.Filter.Glow >= 2 ? 0.8f : 0.45f;
+        fc.Params[0] = std::clamp(layout.Filter.Strength, 0.25f, 1.0f);
+        fc.Mode[0] = std::clamp(layout.Filter.Look, 0, 3);
+        fc.Mode[1] = layout.Filter.Colours == 1 ? 1 : 0;
+        fc.Mode[2] = glow ? 1 : 0;
+        const FilterPreview& pv = mPreview;
+        if (pv.W >= 8 && pv.H >= 8) {
+            fc.Preview[0] = pv.X, fc.Preview[1] = pv.Y, fc.Preview[2] = pv.W, fc.Preview[3] = pv.H;
+            // The middle of the game's picture, a 3DS pixel about 9 window pixels.
+            fc.Source[0] = r.X + r.W * 0.5f, fc.Source[1] = r.Y + r.H * 0.5f;
+            fc.Source[2] = std::clamp(std::round(9.0f / cell), 1.0f, 4.0f);
+            fc.Source[3] = std::round(pv.X + pv.W * 0.5f) + 0.5f;
+            fc.Clip[0] = pv.ClipX0, fc.Clip[1] = pv.ClipY0, fc.Clip[2] = pv.ClipX1, fc.Clip[3] = pv.ClipY1;
+        }
+        return fc;
+    }
+
+    // ---- Screen filter pictures (the window's size) ----
+    struct FilterTarget {
+        vk::Image image{};
+        VmaAllocation allocation{};
+        vk::ImageView view{}, viewAll{};  // the first level (drawn into); every level (the glow)
+        vk::Framebuffer framebuffer{};
+        u32 width = 0, height = 0, levels = 1;
+    };
+
+    void DestroyTarget(FilterTarget& t) {
+        const vk::Device device = mInstance.GetDevice();
+        if (t.framebuffer) device.destroyFramebuffer(t.framebuffer);
+        if (t.viewAll) device.destroyImageView(t.viewAll);
+        if (t.view) device.destroyImageView(t.view);
+        if (t.image) vmaDestroyImage(mInstance.GetAllocator(), t.image, t.allocation);
+        t = {};
+    }
+
+    bool CreateTarget(FilterTarget& t, u32 w, u32 h, u32 levels) {
+        const vk::Device device = mInstance.GetDevice();
+        const vk::Format format = mPresentWindow.GetSurfaceFormat();
+        const VkImageCreateInfo info = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            .imageType = VK_IMAGE_TYPE_2D,
+            .format = static_cast<VkFormat>(format),
+            .extent = {w, h, 1},
+            .mipLevels = levels,
+            .arrayLayers = 1,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        };
+        const VmaAllocationCreateInfo alloc = {.flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT,
+                                               .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+        VkImage image{};
+        if (vmaCreateImage(mInstance.GetAllocator(), &info, &alloc, &image, &t.allocation, nullptr) != VK_SUCCESS)
+            return false;
+        t.image = image;
+        t.width = w, t.height = h, t.levels = levels;
+        auto view = [&](u32 count) {
+            return device.createImageView({.image = t.image,
+                                           .viewType = vk::ImageViewType::e2D,
+                                           .format = format,
+                                           .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, count, 0, 1}});
+        };
+        t.view = view(1);
+        t.viewAll = view(levels);
+        t.framebuffer = device.createFramebuffer({.renderPass = mPresentWindow.Renderpass(),
+                                                  .attachmentCount = 1,
+                                                  .pAttachments = &t.view,
+                                                  .width = w,
+                                                  .height = h,
+                                                  .layers = 1});
+        return true;
+    }
+
+    // The game's and the menu's pictures at the window's size; false if they
+    // can't be made (the picture is then drawn without the filters).
+    bool EnsureFilterTargets(u32 w, u32 h) {
+        if (mGameTarget.image && mGameTarget.width == w && mGameTarget.height == h) return true;
+        if (mFilterFailed == (uint64_t(w) << 32 | h)) return false;
+        mScheduler.Finish();
+        mInstance.GetDevice().waitIdle();
+        DestroyTarget(mGameTarget);
+        DestroyTarget(mMenuTarget);
+        // The glow's smaller levels are made by blits, which some formats
+        // can't do: then there's no glow (the looks still work).
+        const auto features =
+            mInstance.GetPhysicalDevice().getFormatProperties(mPresentWindow.GetSurfaceFormat()).optimalTilingFeatures;
+        using F = vk::FormatFeatureFlagBits;
+        if (!(features & F::eColorAttachment) || !(features & F::eSampledImage)) {
+            if (!mFilterFailed) std::fprintf(stderr, "[gpu] the window's format can't be filtered: no screen filters\n");
+            mFilterFailed = uint64_t(w) << 32 | h;
+            return false;
+        }
+        const bool blits = (features & F::eBlitSrc) && (features & F::eBlitDst) && (features & F::eSampledImageFilterLinear);
+        u32 levels = 1;
+        while (blits && levels < 6 && (std::min(w, h) >> levels) >= 8) ++levels;
+        if (!CreateTarget(mGameTarget, w, h, levels) || !CreateTarget(mMenuTarget, w, h, 1)) {
+            std::fprintf(stderr, "[gpu] no memory for the screen filters at %ux%u: drawn without them\n", w, h);
+            DestroyTarget(mGameTarget);
+            DestroyTarget(mMenuTarget);
+            mFilterFailed = uint64_t(w) << 32 | h;
+            return false;
+        }
+        return true;
     }
 
     // One quad: screen texture `id` (0 top, 2 bottom) in landscape
@@ -878,7 +1330,8 @@ private:
             if (id == 3) {
                 pc.IParams[3] = pc.IParams[2] > 0 ? 4 : 0;
             } else {
-                pc.IParams[3] = (mPicture.Fxaa && fxaa ? 1 : 0) | (adjusted ? 2 : 0);
+                pc.IParams[3] = (mPicture.Fxaa && fxaa && !mPicture.Sharp ? 1 : 0) | (adjusted ? 2 : 0) |
+                                (mPicture.Sharp ? 8 : 0);
                 const auto& t = mScreens[id].texcoords;
                 pc.UvRect[0] = std::min(t.bottom, t.top), pc.UvRect[1] = std::min(t.left, t.right);
                 pc.UvRect[2] = std::max(t.bottom, t.top), pc.UvRect[3] = std::max(t.left, t.right);
@@ -1056,6 +1509,13 @@ private:
     vk::Pipeline mPipeline;
     vk::ShaderModule mVertexShader, mFragmentShader;
     std::array<vk::Sampler, 2> mSamplers{};
+    vk::Sampler mMipSampler{};
+    vk::UniquePipelineLayout mFilterLayout;
+    vk::Pipeline mFilterPipeline{};
+    vk::ShaderModule mFilterVert{}, mFilterFrag{};
+    FilterTarget mGameTarget, mMenuTarget;
+    FilterPreview mPreview;
+    uint64_t mFilterFailed = 0;  // the window size the filter pictures couldn't be made for
     std::array<ScreenInfo, 3> mScreens{};
     struct {
         vk::Image image{};

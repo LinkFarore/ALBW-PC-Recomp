@@ -8,6 +8,7 @@
 #include <lodepng.h>
 
 #include <algorithm>
+#include <cstring>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -648,6 +649,60 @@ int SelfTest::Run() {
         if (!mStopped && mSteps.back().Outcome == Result::Pass)
             Note(Result::Pass, "Each preset in the game (pictures).");
 
+        Begin("Screen filters");
+        bool vulkan = false;
+        {
+            std::ifstream log(mDir / "game.log");
+            for (std::string line; std::getline(log, line);)
+                if (line.find("[gpu] Vulkan:") != std::string::npos) vulkan = true;
+        }
+        if (!vulkan) Note(Result::Skip, "Needs Vulkan: the software renderer draws the picture without filters.");
+        else {
+            // Each look changes the picture but keeps its brightness (the
+            // patterns are divided by their own mean). All on one game frame
+            // (no frames run between the pictures), so off again must be
+            // exactly as before.
+            const Image off = Shot("04-filter-off", false);
+            struct Case {
+                const char* Key;
+                int Value;
+                const char* Name;
+                double MaxDarker;  // how much darker it may be (CRT: its corners)
+            };
+            const Case cases[] = {{"look", 1, "Scanlines", 0.1}, {"look", 2, "LCD grid", 0.1}, {"look", 3, "CRT", 0.15},
+                                  {"colours", 1, "3DS colours", 0.1}, {"glow", 2, "Strong glow", 0.05}};
+            bool ok = !off.Empty();
+            for (const auto& c : cases) {
+                if (mStopped) break;
+                const std::string key = c.Key;
+                Do("set " + key + " " + std::to_string(c.Value));
+                const Image img = Shot("04-filter-" + key + "-" + std::to_string(c.Value));
+                const double ratio = MeanLuma(off) > 0 ? MeanLuma(img) / MeanLuma(off) : 0;
+                if (img.Empty() || Difference(img, off) < 0.5) {
+                    Note(Result::Fail, std::string(c.Name) + " didn't change the picture.");
+                    ok = false;
+                } else if (ratio < 1.0 - c.MaxDarker || ratio > 1.12) {
+                    Note(Result::Fail, std::string(c.Name) + " changed the brightness to " +
+                                           std::to_string(int(ratio * 100 + 0.5)) + "%.");
+                    ok = false;
+                }
+                Do("set " + key + " 0");
+            }
+            if (!mStopped) {
+                const Image back = Shot("04-filter-off-again", false);
+                if (Difference(back, off) > 0.01) {
+                    Note(Result::Fail, "With the filters off again the picture isn't as before.");
+                    ok = false;
+                }
+                Do("set look_preset 1");  // Original 3DS: the 3D at 400x240, sharp pixels
+                Do("follow 20");
+                NotBlack(Shot("04-filter-original-3ds"), "Original 3DS");
+                Do("set look_preset 0");
+                Do("follow 20");
+            }
+            if (ok && !mStopped) Note(Result::Pass, "Each look changed the picture and kept its brightness; off again as before.");
+        }
+
         Begin("Items menu (shortcut, then again to close)");
         Do("act items 12");
         Do("follow 40");
@@ -690,13 +745,13 @@ int SelfTest::Run() {
 
     if (!mStopped) {
         Begin("The port's menu (every page)");
-        for (int page = 0; page < 8 && !mStopped; ++page) {
+        for (int page = 0; page < 9 && !mStopped; ++page) {
             Do("menu page " + std::to_string(page));
-            const Image img = Shot("09-menu-" + std::to_string(page), page == 0 || page == 1 || page == 6);
+            const Image img = Shot("09-menu-" + std::to_string(page), page == 0 || page == 1 || page == 4 || page == 7);
             if (!mStopped && MeanLuma(img) < 6) Note(Result::Fail, "Menu page " + std::to_string(page) + " is black.");
         }
         Do("menu close");
-        if (!mStopped) Note(Result::Pass, "All eight pages drew.");
+        if (!mStopped) Note(Result::Pass, "All nine pages drew.");
 
         Begin("Layouts");
         for (const char* layout : {"stacked", "side", "top", "single"}) {

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Screen filters** (Esc > Filters). *Scanlines*, an *LCD grid* like the 3DS screen's,
+  or a *CRT* look (an old TV's rows, its red, green and blue stripes and darker corners),
+  at the strength you like; the *3DS screen's colours* (paler and slightly cool); a soft
+  or strong *glow* around bright parts; and *Original 3DS sharpness*, which draws the 3D
+  at the 3DS's own 400 x 240 and enlarges it with crisp, square pixels. The lines follow
+  the 3DS's pixels and keep the picture as bright as before. They cover the whole
+  window, HUD and menu included. One-click presets: *Original 3DS*, *Arcade CRT* and
+  *Retro scanlines*. The page shows a before/after picture of the middle of the game,
+  and the game behind the menu changes as you choose. All off by default; they need
+  Vulkan. Edge smoothing (FXAA) moved to the same page.
+
 ## 0.9.9 (2026-12-22)
 
 - **HUD profiles** (Esc > HUD). Put the hearts, the energy gauge, the rupees, the item

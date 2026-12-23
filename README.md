@@ -133,8 +133,9 @@ prompts show your own buttons.
 | **Your buttons** | The game's button icons, in its text and on the title, show the keys or controller buttons you actually press. |
 | **Widescreen** | A 16:9 view that shows more at the sides, or 16:10 to fill a Steam Deck, or the window's own shape. The 3DS's 5:3 is there too. |
 | **Any resolution** | Any window size, borderless or exclusive fullscreen, 3D drawn to match your screen (up to 10× the 3DS). Laptops use their dedicated graphics card. |
-| **Colour and light** | Brightness, contrast, colour and gamma, colour-vision filters (red-, green- or blue-weak) and FXAA. |
-| **HUD your way** | Hide the hearts, energy gauge, rupees or item buttons, one by one. Size and opacity for the minimap. |
+| **Colour and light** | Brightness, contrast, colour and gamma, and colour-vision filters (red-, green- or blue-weak). |
+| **Screen filters** | Scanlines, an LCD grid or a CRT look on the 3DS's pixels, the 3DS screen's colours, a glow, edge smoothing (FXAA), and Original 3DS sharpness (crisp 400 × 240 pixels), with presets and a before/after preview. |
+| **HUD your way** | Put the hearts, energy gauge, rupees, item buttons and minimap in any corner or edge middle: presets (Port default, Classic Zelda, Minimal, 3DS-like) or profiles you save, never overlapping. Hide any of them; size and opacity for the minimap. |
 | **Controllers** | Xbox, PlayStation, Switch and other controllers through SDL. Every button can be changed, and there's a Walk key, a stick dead zone and a trigger press point. |
 | **No touch screen needed** | Mouse, a controller pointer on the right stick, and one-button shortcuts for everything the stylus did. |
 | **Your saves** | The game's own save files: bring them from your 3DS. Each start keeps a backup, and a damaged save is put back from it by itself. |

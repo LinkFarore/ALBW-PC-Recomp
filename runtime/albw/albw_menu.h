@@ -72,6 +72,13 @@ public:
     }
     // Builds this frame's UI (between ImGui::NewFrame and ImGui::Render).
     void Draw(const Status& status);
+    // Where the Filters page wants its before/after picture this frame, in
+    // ImGui's coordinates (W 0: nowhere), and the part of it in view.
+    struct Rect {
+        float X = 0, Y = 0, W = 0, H = 0;
+        float ClipX0 = 0, ClipY0 = 0, ClipX1 = 0, ClipY1 = 0;
+    };
+    Rect FilterPreviewRect() const { return mFilterPreview; }
 
     // The texture pack folder (load/textures/00040000000EC300).
     std::filesystem::path TexturePackDir() const;
@@ -88,6 +95,7 @@ private:
     void DrawGraphics(const Status& status);
     void DrawHud();
     void DrawHudPreview(const HudProfile& profile, const HudPlacement& place, float width);
+    void DrawFilters(const Status& status);
     void DrawTexturePacks();
     void DrawAudio();
     void DrawControls(const Status& status);
@@ -96,6 +104,7 @@ private:
     void DrawCapturePopup();
     void ScanTexturePack();
 
+    Rect mFilterPreview;
     Settings& mSettings;
     std::filesystem::path mSettingsPath, mBaseDir;
     Hooks mHooks;

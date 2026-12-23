@@ -126,6 +126,15 @@ Settings LoadSettings(const std::filesystem::path& path) {
         Get(p, "gamma", s.Gamma);
         Get(p, "color_filter", s.ColorFilter);
         Get(p, "fxaa", s.Fxaa);
+        Get(p, "screen_look", s.ScreenLook);
+        Get(p, "look_strength", s.LookStrength);
+        Get(p, "screen_colours", s.ScreenColours);
+        Get(p, "glow", s.Glow);
+        Get(p, "sharp_3ds", s.Sharp3ds);
+        if (s.ScreenLook < 0 || s.ScreenLook > 3) s.ScreenLook = 0;
+        s.LookStrength = std::clamp(s.LookStrength, 25, 100);
+        if (s.ScreenColours < 0 || s.ScreenColours > 1) s.ScreenColours = 0;
+        if (s.Glow < 0 || s.Glow > 2) s.Glow = 0;
         s.Brightness = std::clamp(s.Brightness, -0.5f, 0.5f);
         s.Contrast = std::clamp(s.Contrast, 0.5f, 1.5f);
         s.Saturation = std::clamp(s.Saturation, 0.0f, 2.0f);
@@ -279,6 +288,45 @@ bool gOverridden[kGroupCount] = {}, gTouched[kGroupCount] = {};
 
 }  // namespace
 
+const std::vector<LookPreset>& LookPresets() {
+    static const std::vector<LookPreset> presets = {
+        {"Off", 0, 75, 0, 0, false},
+        {"Original 3DS", 2, 60, 1, 0, true},     // LCD grid, the 3DS's colours, its own sharpness
+        {"Arcade CRT", 3, 80, 0, 1, false},      // CRT with a soft glow
+        {"Retro scanlines", 1, 60, 0, 0, false},
+    };
+    return presets;
+}
+
+int MatchingLookPreset(const Settings& s) {
+    const auto& presets = LookPresets();
+    for (size_t i = 0; i < presets.size(); ++i) {
+        const auto& p = presets[i];
+        // With no look its strength doesn't show, so it doesn't count.
+        if (p.Look == s.ScreenLook && (p.Look == 0 || p.Strength == s.LookStrength) && p.Colours == s.ScreenColours &&
+            p.Glow == s.Glow && p.Sharp == s.Sharp3ds)
+            return int(i);
+    }
+    return -1;
+}
+
+void ApplyLookPreset(Settings& s, int index) {
+    const auto& presets = LookPresets();
+    if (index < 0 || index >= int(presets.size())) return;
+    const auto& p = presets[size_t(index)];
+    s.ScreenLook = p.Look, s.LookStrength = p.Strength, s.ScreenColours = p.Colours, s.Glow = p.Glow;
+    s.Sharp3ds = p.Sharp;
+}
+
+albw_gpu::ScreenFilter ScreenFilterOf(const Settings& s) {
+    albw_gpu::ScreenFilter f;
+    f.Look = std::clamp(s.ScreenLook, 0, 3);
+    f.Strength = std::clamp(s.LookStrength, 25, 100) / 100.0f;
+    f.Colours = s.ScreenColours == 1 ? 1 : 0;
+    f.Glow = std::clamp(s.Glow, 0, 2);
+    return f;
+}
+
 void SetCommandLineOverrides(const Settings& before, const Settings& after) {
     gLoaded = before;
     gOverride = after;
@@ -314,7 +362,9 @@ bool SaveSettings(const Settings& live, const std::filesystem::path& path) {
                     {"smooth_scaling", s.SmoothScaling},
                     {"enhance", s.Enhance}};
     j["picture"] = {{"brightness", s.Brightness}, {"contrast", s.Contrast},    {"saturation", s.Saturation},
-                    {"gamma", s.Gamma},           {"color_filter", s.ColorFilter}, {"fxaa", s.Fxaa}};
+                    {"gamma", s.Gamma},           {"color_filter", s.ColorFilter}, {"fxaa", s.Fxaa},
+                    {"screen_look", s.ScreenLook}, {"look_strength", s.LookStrength},
+                    {"screen_colours", s.ScreenColours}, {"glow", s.Glow}, {"sharp_3ds", s.Sharp3ds}};
     j["graphics"] = {{"auto_resolution", s.AutoResolution},
                      {"resolution_scale", s.ResolutionScale},
                      {"texture_filter", s.TextureFilter},

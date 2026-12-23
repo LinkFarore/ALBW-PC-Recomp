@@ -647,6 +647,7 @@ ScreenLayout ComputeLayout(const LayoutState& state, int width, int height) {
     l.Height = height;
     l.Enhance = state.Enhance ? 1.0f : 0.0f;
     l.Picture = state.Picture;
+    l.Filter = state.Filter;
     switch (state.Kind) {
     case LayoutKind::Single: {
         const auto [s, ox, oy] = Fit(topW, kTopH, width, height);

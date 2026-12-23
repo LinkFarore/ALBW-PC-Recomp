@@ -9,6 +9,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace albw {
 
@@ -32,6 +33,16 @@ struct Settings {
     float Brightness = 0, Contrast = 1, Saturation = 1, Gamma = 1;
     int ColorFilter = 0;  // 0 off, 1 red-weak, 2 green-weak, 3 blue-weak
     bool Fxaa = false;
+    // Screen filters (the Filters page; Vulkan): a look over the whole window
+    // (0 off, 1 scanlines, 2 LCD grid, 3 CRT) at LookStrength percent
+    // (25-100), the 3DS screen's colours (ScreenColours 1), a glow (0 off,
+    // 1 soft, 2 strong), and Original 3DS sharpness: the 3D drawn at the 3DS's
+    // own 400x240 and enlarged with crisp pixels (replaces the 3D resolution).
+    int ScreenLook = 0;
+    int LookStrength = 75;
+    int ScreenColours = 0;
+    int Glow = 0;
+    bool Sharp3ds = false;
     // 3D rendering resolution: matched to the picture's size on screen (the
     // smallest whole multiple of the 3DS's 400x240 that covers it, scaled down
     // to fit), or a fixed multiple.
@@ -87,6 +98,19 @@ struct Settings {
     bool PauseUnfocused = false;  // pause the game while the window isn't in front
     bool MuteUnfocused = false;   // silence it while the window isn't in front
 };
+
+// The Filters page's one-click looks (they set the look, its strength, the
+// colours, the glow and the sharpness; edge smoothing is left as it is).
+struct LookPreset {
+    const char* Name;
+    int Look, Strength, Colours, Glow;
+    bool Sharp;
+};
+const std::vector<LookPreset>& LookPresets();
+int MatchingLookPreset(const Settings& s);  // -1: none (the player's own mix)
+void ApplyLookPreset(Settings& s, int index);
+// The screen filters for the presenter (albw_gpu::ScreenFilter).
+albw_gpu::ScreenFilter ScreenFilterOf(const Settings& s);
 
 std::filesystem::path SettingsPath(const std::filesystem::path& baseDir);
 Settings LoadSettings(const std::filesystem::path& path);  // defaults for anything missing

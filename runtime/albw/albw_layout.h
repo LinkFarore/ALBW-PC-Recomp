@@ -48,6 +48,7 @@ struct LayoutState {
     HudVisibility Hud;
     bool Enhance = false;  // the optional contrast/colour look (F2)
     albw_gpu::PictureSettings Picture;  // brightness, colour filter, FXAA...
+    albw_gpu::ScreenFilter Filter;      // scanlines, LCD grid, CRT, colours, glow
     // The minimap (field HUD): shown at all, its size and opacity.
     bool ShowMinimap = true;
     // Widescreen: the top screen's buffer holds a 16:9 view squeezed into

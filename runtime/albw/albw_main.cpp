@@ -825,6 +825,7 @@ int main(int argc, char** argv) {
         // top screen's size in the window, and the presenter scales it to the
         // exact pixels.
         auto renderScale = [&]() {
+            if (settings.Sharp3ds) return 1;  // Original 3DS sharpness: the 3DS's own 400x240
             if (!settings.AutoResolution) return std::clamp(settings.ResolutionScale, 1, 10);
             albw::LayoutState field = layout;
             field.Context = albw::UiContext::Field;
@@ -836,7 +837,8 @@ int main(int argc, char** argv) {
         albw_gpu::Gpu::LiveOptions live;
         auto pushLive = [&]() {
             live.ResolutionScale = renderScale();
-            live.LinearFilter = settings.SmoothScaling;
+            // Sharp pixels are drawn by the presenter's shader from a filtered picture.
+            live.LinearFilter = settings.SmoothScaling || settings.Sharp3ds;
             live.Vsync = settings.Vsync;
             live.TextureFilter = settings.TextureFilter;
             live.CustomTextures = settings.CustomTextures;
@@ -860,7 +862,8 @@ int main(int argc, char** argv) {
             layout.Kind = settings.Layout;
             layout.Enhance = settings.Enhance;
             layout.Picture = {settings.Brightness, settings.Contrast, settings.Saturation, settings.Gamma,
-                              settings.ColorFilter, settings.Fxaa};
+                              settings.ColorFilter, settings.Fxaa, settings.Sharp3ds};
+            layout.Filter = albw::ScreenFilterOf(settings);
             widescreen.SetAspect(
                 albw::ViewAspect(settings.Aspect, settings.Layout == albw::LayoutKind::Single, drawW, drawH));
             layout.ShowMinimap = settings.ShowMinimap;
@@ -1190,7 +1193,7 @@ int main(int argc, char** argv) {
             return samples;
         };
         // While the pause menu holds the game: the game's music (a quarter
-        // quieter than in play, as Anthony asked) and the menu's sounds, a
+        // quieter than in play) and the menu's sounds, a
         // frame's worth (the game's 32728 Hz at 60 frames a second).
         constexpr size_t kFrameSamples = 547;
         constexpr float kHeldMusicLevel = 0.75f;
@@ -1527,6 +1530,13 @@ int main(int argc, char** argv) {
             if (pad) status.ControllerName = SDL_GameControllerName(pad) ? SDL_GameControllerName(pad) : "Controller";
             menu.Draw(status);
             ImGui::Render();
+            // The Filters page's before/after picture, in window pixels.
+            if (!software) {
+                const albw::Menu::Rect r = menu.FilterPreviewRect();
+                const ImVec2 k = ImGui::GetIO().DisplayFramebufferScale;
+                game.Gpu().SetFilterPreview({r.X * k.x, r.Y * k.y, r.W * k.x, r.H * k.y, r.ClipX0 * k.x,
+                                             r.ClipY0 * k.y, r.ClipX1 * k.x, r.ClipY1 * k.y});
+            }
         };
 
         if (control) {
@@ -1696,6 +1706,14 @@ int main(int argc, char** argv) {
                     else if (key == "gamma") settings.Gamma = std::clamp(value / 100.0f, 0.5f, 2.0f);
                     else if (key == "color_filter") settings.ColorFilter = std::clamp(value, 0, 3);
                     else if (key == "fxaa") settings.Fxaa = value != 0;
+                    // Screen filters: look 0-3, look_strength percent, colours 0/1, glow 0-2,
+                    // sharp 0/1, look_preset N (LookPresets).
+                    else if (key == "look") settings.ScreenLook = std::clamp(value, 0, 3);
+                    else if (key == "look_strength") settings.LookStrength = std::clamp(value, 25, 100);
+                    else if (key == "colours") settings.ScreenColours = value != 0 ? 1 : 0;
+                    else if (key == "glow") settings.Glow = std::clamp(value, 0, 2);
+                    else if (key == "sharp") settings.Sharp3ds = value != 0;
+                    else if (key == "look_preset") albw::ApplyLookPreset(settings, value);
                     else if (key == "filter") settings.TextureFilter = value;
                     else if (key == "packs") settings.CustomTextures = value != 0;
                     else if (key == "vsync") settings.Vsync = value != 0;

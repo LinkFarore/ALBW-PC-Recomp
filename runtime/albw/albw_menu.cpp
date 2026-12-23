@@ -26,8 +26,8 @@ namespace fs = std::filesystem;
 
 constexpr float kFontPixels = 32.0f;  // the atlas size; the UI scales it to the window
 
-enum Page { kGame, kDisplay, kGraphics, kHud, kTextures, kAudio, kControls, kAbout, kPageCount };
-constexpr const char* kPageNames[kPageCount] = {"Game",          "Display", "Graphics", "HUD",
+enum Page { kGame, kDisplay, kGraphics, kHud, kFilters, kTextures, kAudio, kControls, kAbout, kPageCount };
+constexpr const char* kPageNames[kPageCount] = {"Game",          "Display", "Graphics", "HUD",  "Filters",
                                                 "Texture packs", "Audio",   "Controls", "About"};
 
 const ImVec4 kAccent{0.36f, 0.78f, 0.45f, 1.0f};  // Hyrule green
@@ -226,6 +226,7 @@ void Menu::Draw(const Status& status) {
     // Text about 1/40 of the window's height, never tiny.
     const float ui = std::clamp(display.y / 40.0f, 15.0f, 40.0f);
     io.FontGlobalScale = ui / kFontPixels;
+    mFilterPreview = {};  // set again below while the Filters page shows it
 
     // The corner notices, menu open or not.
     if (mSettings.ShowFps) {
@@ -299,6 +300,7 @@ void Menu::Draw(const Status& status) {
     case kDisplay: DrawDisplay(status); break;
     case kGraphics: DrawGraphics(status); break;
     case kHud: DrawHud(); break;
+    case kFilters: DrawFilters(status); break;
     case kTextures: DrawTexturePacks(); break;
     case kAudio: DrawAudio(); break;
     case kControls: DrawControls(status); break;
@@ -552,14 +554,13 @@ void Menu::DrawDisplay(const Status& status) {
     }
     Help("Shifts the colours your eyes confuse into ones they tell apart, in the game and the HUD: hearts, "
          "rupees, switches and crystals stand out.");
-    if (Check("Smooth jagged edges (FXAA)", &mSettings.Fxaa,
-              "Softens stair-stepped edges in the 3D picture. It works when the 3D resolution matches the screen or is higher; an enlarged picture is left as it is."))
-        Changed();
     if (ImGui::Button("Reset colour and light")) {
         mSettings.Brightness = 0, mSettings.Contrast = 1, mSettings.Saturation = 1, mSettings.Gamma = 1;
-        mSettings.ColorFilter = 0, mSettings.Fxaa = false;
+        mSettings.ColorFilter = 0;
         Changed();
     }
+    Help("Scanlines, an LCD grid, a CRT look, the 3DS screen's colours and edge smoothing are on the "
+         "Filters page.");
 }
 
 void Menu::DrawGraphics(const Status& status) {
@@ -588,6 +589,8 @@ void Menu::DrawGraphics(const Status& status) {
         }
         ImGui::EndCombo();
     }
+    if (mSettings.Sharp3ds)
+        Help("Original 3DS sharpness is on (Filters page): the 3D is drawn at the 3DS's 400 x 240 while it is.");
     if (status.RenderScale > 0 && status.DrawWidth > 0) {
         // The top screen's size in the single-screen layout.
         const float k = std::min(status.DrawWidth / 400.0f, status.DrawHeight / 240.0f);
@@ -917,6 +920,99 @@ void Menu::DrawHudPreview(const HudProfile& profile, const HudPlacement& place, 
     // Under it, what it shows.
     d->AddText(ImVec2(o.x, o.y + height + 2), ImGui::GetColorU32(kDim),
                "Preview: each piece at its largest; the outline is the message window");
+}
+
+void Menu::DrawFilters(const Status& status) {
+    Heading("Screen filters");
+    if (!status.Vulkan) Help("These need Vulkan: with the software renderer the picture is drawn without them.");
+    const float font = ImGui::GetFontSize();
+    const bool table = ImGui::BeginTable("##filters", 2, ImGuiTableFlags_SizingFixedFit);
+    if (table) {
+        ImGui::TableSetupColumn("settings", ImGuiTableColumnFlags_WidthFixed, font * 16.5f);
+        ImGui::TableSetupColumn("preview", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+    }
+    // The settings.
+    auto combo = [&](const char* label, int* value, const char* const* items, int count) {
+        ImGui::SetNextItemWidth(font * 7.5f);
+        bool changed = false;
+        if (ImGui::BeginCombo(label, items[std::clamp(*value, 0, count - 1)])) {
+            for (int i = 0; i < count; ++i)
+                if (ImGui::Selectable(items[i], *value == i)) *value = i, changed = true;
+            ImGui::EndCombo();
+        }
+        return changed;
+    };
+    const auto& presets = LookPresets();
+    const int match = MatchingLookPreset(mSettings);
+    ImGui::SetNextItemWidth(font * 7.5f);
+    if (ImGui::BeginCombo("Preset", match >= 0 ? presets[size_t(match)].Name : "Your own")) {
+        for (int i = 0; i < int(presets.size()); ++i)
+            if (ImGui::Selectable(presets[size_t(i)].Name, match == i)) {
+                ApplyLookPreset(mSettings, i);
+                Changed();
+            }
+        ImGui::EndCombo();
+    }
+    ImGui::Spacing();
+    static const char* const kLooks[] = {"Off", "Scanlines", "LCD grid", "CRT"};
+    if (combo("Screen look", &mSettings.ScreenLook, kLooks, 4)) Changed();
+    ImGui::BeginDisabled(mSettings.ScreenLook == 0);
+    ImGui::SetNextItemWidth(font * 7.5f);
+    if (ImGui::SliderInt("Strength", &mSettings.LookStrength, 25, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp))
+        Changed();
+    ImGui::EndDisabled();
+    static const char* const kColours[] = {"As drawn", "3DS screen"};
+    if (combo("Colours", &mSettings.ScreenColours, kColours, 2)) Changed();
+    static const char* const kGlow[] = {"Off", "Soft", "Strong"};
+    if (combo("Glow", &mSettings.Glow, kGlow, 3)) Changed();
+    ImGui::Spacing();
+    if (ImGui::Checkbox("Original 3DS sharpness", &mSettings.Sharp3ds)) Changed();
+    ImGui::BeginDisabled(mSettings.Sharp3ds);
+    if (ImGui::Checkbox("Smooth jagged edges", &mSettings.Fxaa)) Changed();
+    ImGui::EndDisabled();
+
+    // The before/after picture: the filter pass draws it into this box.
+    if (table) ImGui::TableNextColumn();
+    const float w = std::max(font * 8.0f, std::min(ImGui::GetContentRegionAvail().x, font * 17.0f));
+    const float h = std::round(w * 0.6f);
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    ImGui::Dummy({w, h});
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const bool active = ScreenFilterOf(mSettings).Active();
+    if (active && status.Vulkan) {
+        const ImVec2 clipMin = dl->GetClipRectMin(), clipMax = dl->GetClipRectMax();
+        mFilterPreview = {std::round(pos.x), std::round(pos.y), std::round(w), h, clipMin.x, clipMin.y, clipMax.x,
+                          clipMax.y};
+    } else {
+        dl->AddRectFilled(pos, {pos.x + w, pos.y + h}, IM_COL32(20, 22, 26, 255));
+        const char* text = status.Vulkan ? "Choose a look to compare it here." : "Needs Vulkan.";
+        const ImVec2 ts = ImGui::CalcTextSize(text, nullptr, false, w - font);
+        dl->AddText(nullptr, 0.0f, {pos.x + (w - ts.x) * 0.5f, pos.y + (h - ts.y) * 0.5f},
+                    ImGui::GetColorU32(kDim), text, nullptr, w - font);
+    }
+    dl->AddRect({pos.x - 1, pos.y - 1}, {pos.x + w + 1, pos.y + h + 1}, ImGui::GetColorU32(kDim));
+    ImGui::PushStyleColor(ImGuiCol_Text, kDim);
+    ImGui::TextUnformatted("As drawn");
+    ImGui::SameLine(0.0f, std::max(ImGui::GetStyle().ItemSpacing.x,
+                                   w - ImGui::CalcTextSize("As drawn").x - ImGui::CalcTextSize("Filtered").x));
+    ImGui::TextUnformatted("Filtered");
+    ImGui::PopStyleColor();
+    if (table) ImGui::EndTable();
+
+    ImGui::Spacing();
+    Help("The preview enlarges the middle of the picture; the game behind the menu changes too as you choose.");
+    Help("Scanlines: dark lines between the 3DS's pixel rows. LCD grid: the gaps between the pixels of the "
+         "3DS's screen. CRT: an old TV's rows, its red, green and blue stripes and darker corners. The lines "
+         "follow the 3DS's pixels, so they show best in a large window or full screen, and fade out in a "
+         "small one. They cover the HUD and this menu too.");
+    Help("3DS screen colours: the paler, slightly cool colours of the 3DS's own screen. Glow: bright parts "
+         "spread a little light around them.");
+    Help("Original 3DS sharpness draws the 3D at the 3DS's own 400 x 240 and enlarges it with crisp, square "
+         "pixels; while it's on it replaces the 3D resolution (Graphics page), on both halves of the preview. "
+         "Smooth jagged edges (FXAA) softens stair-stepped edges when the 3D is drawn at the screen's "
+         "resolution or higher.");
 }
 
 void Menu::ScanTexturePack() {
