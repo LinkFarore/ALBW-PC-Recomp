@@ -165,8 +165,9 @@ vec3 look(vec3 c, vec2 q, vec2 p, float zoom) {
     int col = int(mod(floor(p.x), 3.0));
     vec3 grille = vec3(col == 0 ? 1.0 : dim, col == 1 ? 1.0 : dim, col == 2 ? 1.0 : dim);
     r *= grille * (3.0 / (1.0 + 2.0 * dim));
+    // Darker corners on the game's picture only (not a second screen or bars beside it).
     vec2 u = (q - pc.area.xy) / pc.area.zw - 0.5;
-    r *= 1.0 - 0.3 * k * smoothstep(0.8, 1.42, length(u * 2.0));
+    if (all(lessThanEqual(abs(u), vec2(0.5)))) r *= 1.0 - 0.3 * k * smoothstep(0.8, 1.42, length(u * 2.0));
     return r;
 }
 // The 3DS screen's colours: a smaller range than a PC monitor's (red and
@@ -1062,10 +1063,13 @@ private:
         });
         // The filter pass, into the frame.
         const auto filterSet = mPresentHeap.Commit();
-        mUpdateQueue.AddImageSampler(filterSet, 0, 0, glow ? mGameTarget.viewAll : mGameTarget.view, mMipSampler);
-        mUpdateQueue.AddImageSampler(filterSet, 0, 1, mMenuTarget.view, mSamplers[1]);
-        mUpdateQueue.AddImageSampler(filterSet, 0, 2, mGameTarget.view, mSamplers[1]);
-        mUpdateQueue.AddImageSampler(filterSet, 0, 3, mMenuTarget.view, mSamplers[1]);
+        // Both pictures are in shader-read layout by now (FinishGamePicture, the menu's barrier).
+        constexpr auto kRead = vk::ImageLayout::eShaderReadOnlyOptimal;
+        mUpdateQueue.AddImageSampler(filterSet, 0, 0, glow ? mGameTarget.viewAll : mGameTarget.view, mMipSampler,
+                                     kRead);
+        mUpdateQueue.AddImageSampler(filterSet, 0, 1, mMenuTarget.view, mSamplers[1], kRead);
+        mUpdateQueue.AddImageSampler(filterSet, 0, 2, mGameTarget.view, mSamplers[1], kRead);
+        mUpdateQueue.AddImageSampler(filterSet, 0, 3, mMenuTarget.view, mSamplers[1], kRead);
         const FilterConstants fc = MakeFilterConstants(layout, glow);
         BeginPass(frame->framebuffer, layout.Width, layout.Height, clear);
         mScheduler.Record([this, filterSet, fc](vk::CommandBuffer cmdbuf) {

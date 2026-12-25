@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.10 (2026-12-25)
 
 - **Screen filters** (Esc > Filters). *Scanlines*, an *LCD grid* like the 3DS screen's,
   or a *CRT* look (an old TV's rows, its red, green and blue stripes and darker corners),
@@ -12,6 +12,17 @@
   *Retro scanlines*. The page shows a before/after picture of the middle of the game,
   and the game behind the menu changes as you choose. All off by default; they need
   Vulkan. Edge smoothing (FXAA) moved to the same page.
+- **Dungeon floor lists match the game's.** The pause Map page listed every
+  floor a dungeon has; it now lists the floors the game's own map lists (the
+  Swamp Palace's 2F stays hidden until its stairs are opened), and the boss's
+  floor carries the game's skull.
+- Fixed: the game's pictures stored transposed and padded (such as the map's
+  boss skull) were cut from the wrong side of their texture.
+- **Crash reports name the game's code.** albw.log now says which game
+  function each crashing stack frame was in (for example "game function
+  sub_003CD328 at 0x003cd328 (usa)"), from albw-functions.map shipped next to
+  the program, so a crash report can be traced to the part of the game that
+  was running without the developer's own build.
 
 ## 0.9.9 (2026-12-22)
 

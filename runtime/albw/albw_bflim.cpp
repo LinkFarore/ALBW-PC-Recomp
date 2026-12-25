@@ -182,9 +182,13 @@ Image DecodeBflim(const uint8_t* data, size_t size, std::string* error) {
     const std::vector<uint32_t> stored = DecodeTiles(data, size_t(imag - data), pw, ph, format);
     if (stored.empty()) return fail("the texture is cut short");
 
-    // Rows bottom first: the picture is the bottom h rows, flipped.
+    // Rows bottom first: the picture is the bottom h rows, flipped. A
+    // transposed one (swizzle 4) also sits at the right of its padding
+    // (MapIcon32Boss, 20x20 in 32x32: from column 0 only its teeth showed);
+    // the others at the left.
     auto at = [&](int x, int y) { return stored[size_t(ph - 1 - y) * pw + x]; };  // y from the top, within h
-    auto inPicture = [&](int x, int y) { return at(x, y + (ph - h)); };
+    const int padX = swizzle == 4 ? pw - w : 0;
+    auto inPicture = [&](int x, int y) { return at(x + padX, y + (ph - h)); };
     Image out;
     if (!turned) {
         out.Width = w, out.Height = h;

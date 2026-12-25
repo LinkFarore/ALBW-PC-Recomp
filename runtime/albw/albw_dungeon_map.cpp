@@ -213,6 +213,22 @@ std::string DungeonMaps::Load(RomFsPatcher& romfs, UiArtList& list) {
                 map.Icons.push_back(std::move(icon));
             }
         }
+        // Which floors the floor list shows, and the boss's floor:
+        // FLR = [lowest, highest, boss, hidden, its flag] (checked against
+        // the touch screen in the Dark Palace, the Swamp Palace and the
+        // Tower of Hera).
+        if (const auto course = romfs.Find("World/Byaml/" + map.Name + "_course.byaml")) {
+            const std::vector<uint8_t> cb = romfs.Read(course->first, course->second);
+            const ByamlNode root = ParseByaml(cb.data(), cb.size());
+            const ByamlNode& flr = root["FLR"];
+            if (flr.Size() >= 5) {
+                map.LowFloor = int(flr[0].Number()), map.HighFloor = int(flr[1].Number());
+                map.BossFloor = int(flr[2].Number()), map.HiddenFloor = int(flr[3].Number());
+                map.HiddenFlag = int(flr[4].Number());
+                // An empty or reversed range would hide every floor: then no rule.
+                map.HasFloorRule = map.LowFloor <= map.HighFloor && (map.LowFloor != 0 || map.HighFloor != 0);
+            }
+        }
         // The stairs and the entrance under the other marks (a locked door
         // at the top of the stairs covers their arrow, as on the touch
         // screen).
@@ -269,6 +285,17 @@ bool DungeonState::IconShown(const DungeonIcon& icon) const {
     if (icon.NeedsCompass && !Compass()) return false;
     if (icon.ShowKind != 0 && !flag(icon.ShowKind, icon.ShowFlag)) return false;
     return icon.HideKind == 0 || !flag(icon.HideKind, icon.HideFlag);
+}
+
+bool DungeonState::FloorListed(const DungeonMapArt& art, int floor) const {
+    if (floor == LinkFloor && floor != 0) return true;
+    if (!art.HasFloorRule) return true;
+    if (floor < art.LowFloor || floor > art.HighFloor) return false;
+    if (art.HiddenFloor != 0 && floor == art.HiddenFloor) {
+        const int i = art.HiddenFlag;
+        return i >= 0 && i < 256 && (Flags[size_t(i) / 32] >> (i % 32) & 1U);
+    }
+    return true;
 }
 
 DungeonState ReadDungeonState(Oot3dNativeGame::NativeA32Memory& memory, bool withRooms) {

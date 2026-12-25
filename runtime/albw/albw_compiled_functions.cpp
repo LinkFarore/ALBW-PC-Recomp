@@ -5,7 +5,10 @@
 #include "oot3d_native_a32_memory.h"
 #include "oot3d_native_whole_aot_runtime.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 namespace Oot3dNativeGame {
 
@@ -31,6 +34,20 @@ Oot3dWholeAotStats gStats;
 // the dispatcher.
 Oot3dWholeAotFlow AlbwExternalCall(uint32_t entry, Oot3dWholeAotFrame& frame,
                                    NativeA32Memory& memory) {
+    // ALBW_CRASH_TEST=game (or game:N, the Nth such call): crash here,
+    // inside a game function's call, to check that albw.log names the game
+    // functions on the stack.
+    static const long crashAt = [] {
+        const char* value = std::getenv("ALBW_CRASH_TEST");
+        if (value == nullptr || std::strncmp(value, "game", 4) != 0 || (value[4] != 0 && value[4] != ':'))
+            return 0L;
+        return value[4] == ':' ? std::max(1L, std::strtol(value + 5, nullptr, 10)) : 1L;
+    }();
+    static long calls = 0;
+    if (crashAt > 0 && ++calls == crashAt) {
+        std::fprintf(stderr, "[crash test] crashing inside a call from the game's code (to %08x)\n", entry);
+        *static_cast<volatile int*>(nullptr) = 1;
+    }
     auto& state = frame.Guest;
     state.r[15] = entry & ~1U;
     if (entry & 1U) state.cpsr |= 1U << 5;

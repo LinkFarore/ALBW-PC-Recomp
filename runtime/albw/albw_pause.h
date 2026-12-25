@@ -129,6 +129,9 @@ private:
     void DrawDungeon(UiPainter& p, const PlayerState& player) const;
     // The dungeon Link is in, if its map can be shown; and its floors.
     const DungeonMapArt* Dungeon() const;
+    // The dungeon's floors the floor list shows (indexes into its Floors,
+    // top first): the game's own rule (DungeonState::FloorListed).
+    std::vector<int> ListedFloors() const;
     void ShowFloor(int index);
     void DrawSaves(UiPainter& p) const;
     struct Card {

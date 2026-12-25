@@ -102,3 +102,12 @@ from a Windows build, or `dist/ALBW-PC-Recomp-vX.Y.Z-linux-x64.tar.gz` from a Li
 unstripped program next to it: crash reports in `albw.log` give `albw.exe+0x...` offsets,
 which `llvm-symbolizer --obj=<unstripped exe> 0x140000000+offset` turns into function
 names.
+
+The package also carries `albw-functions.map` (`tools/make_function_map.py`, made from
+the unstripped program): where each recompiled game function lies in the program. With
+it, the crash handler names the game function of each stack frame and adds a line such
+as `[crash] in the game's code: game function sub_003CD328 at 0x003cd328 (usa)`. Its
+first line holds the offset of `albw::InstallCrashHandler` and the program's code size,
+so a map from another build is noticed and left out; its last line marks the end of the
+code, so a map cut short is noticed too. `ALBW_CRASH_TEST=game` (or `game:N`, the Nth call) makes the
+game crash inside a call from the game's code, to check the report.

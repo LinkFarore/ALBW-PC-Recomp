@@ -762,11 +762,13 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "[gpu] the chosen card (%s) isn't there; picking one\n", settings.Gpu.c_str());
     }
 #endif
-    vk.ResolutionScale = settings.ResolutionScale;
+    // Original 3DS sharpness draws at 1x with filtered (sharp-pixel) scaling,
+    // as renderScale() and pushLive() do once running.
+    vk.ResolutionScale = settings.Sharp3ds ? 1 : settings.ResolutionScale;
     // Vsync on means mailbox here (see ApplySettings): no tearing, and presenting never
     // blocks the game, which the audio paces.
     vk.Vsync = settings.Vsync;
-    vk.LinearFilter = settings.SmoothScaling;
+    vk.LinearFilter = settings.SmoothScaling || settings.Sharp3ds;
     vk.Validation = validation;
     vk.TextureFilter = settings.TextureFilter;
     vk.AsyncShaders = settings.AsyncShaders;
@@ -1545,8 +1547,6 @@ int main(int argc, char** argv) {
             // bound action for N frames, as when playing), "rstick X Y N" (the right stick,
             // -1..1, for N frames), "menu open|close|page N", "ui".
             game.SetAudioEnabled(true);
-            int menuPage = -1;
-            (void)menuPage;
             // Keep the window answering Windows (else it turns "Not
             // responding" when clicked); its input is ignored here.
             auto pumpWindow = [] {

@@ -33,7 +33,8 @@ The game's messages are saved in albw.log next to the program (and printed
 in the terminal), and if the game crashes, albw.log says where. If something
 goes wrong, send albw.log (and log/albw_gpu_log.txt).
 Starting the game again keeps the last run's log as albw.previous.log: after a
-crash and a restart, that's the one to send.
+crash and a restart, that's the one to send. Keep albw-functions.map next to
+the program: with it, a crash report names the part of the game that was running.
 
 "run-self-test.sh" plays through the main features by itself (on a copy of
 your saves) for about 10 minutes and opens a report: handy to check a new PC

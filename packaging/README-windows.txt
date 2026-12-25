@@ -27,7 +27,8 @@ The game's messages are saved in albw.log next to albw.exe (start it with
 --console to see them in a window), and if the game crashes, albw.log says
 where. If something goes wrong, send albw.log (and log\albw_gpu_log.txt).
 Starting the game again keeps the last run's log as albw.previous.log: after a
-crash and a restart, that's the one to send.
+crash and a restart, that's the one to send. Keep albw-functions.map next to
+albw.exe: with it, a crash report names the part of the game that was running.
 
 "Run self-test.bat" plays through the main features by itself (on a copy of
 your saves) for about 10 minutes and opens a report: handy to check a new PC

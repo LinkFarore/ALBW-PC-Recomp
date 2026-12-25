@@ -298,9 +298,13 @@ std::string FloorName(int floor) { return floor < 0 ? "B" + std::to_string(-floo
 // The floor Link is on, as an index into the dungeon's floors (top first);
 // the entrance's floor if it isn't known.
 int LinkFloorIndex(const DungeonMapArt& art, const DungeonState& state) {
+    // Link's floor, else the entrance's, else the first floor the list shows
+    // (never a floor the game's list hides).
     for (int want : {state.LinkFloor, art.EntranceFloor()})
         for (size_t i = 0; i < art.Floors.size(); ++i)
-            if (want != 0 && art.Floors[i].Floor == want) return int(i);
+            if (want != 0 && art.Floors[i].Floor == want && state.FloorListed(art, want)) return int(i);
+    for (size_t i = 0; i < art.Floors.size(); ++i)
+        if (state.FloorListed(art, art.Floors[i].Floor)) return int(i);
     return 0;
 }
 
@@ -448,6 +452,14 @@ const DungeonMapArt* PauseMenu::Dungeon() const {
     if (!mDungeonMaps || !mDungeon.Valid) return nullptr;
     const DungeonMapArt* art = mDungeonMaps->ForCourse(mDungeon.Course);
     return art && !art->Floors.empty() ? art : nullptr;
+}
+
+std::vector<int> PauseMenu::ListedFloors() const {
+    std::vector<int> listed;
+    if (const DungeonMapArt* art = Dungeon())
+        for (size_t i = 0; i < art->Floors.size(); ++i)
+            if (mDungeon.FloorListed(*art, art->Floors[i].Floor)) listed.push_back(int(i));
+    return listed;
 }
 
 void PauseMenu::ShowFloor(int index) {
@@ -711,10 +723,24 @@ bool PauseMenu::Update(const ActionSet& pressed, ActionSet& held, float stickX, 
     } else if (mPage == PausePage::Map && mMapWorld == 2 && Dungeon()) {
         // A dungeon: up and down go through its floors; Y shows the world
         // outside, A Link's floor.
-        const int floors = int(Dungeon()->Floors.size());
+        // Only the floors the game's own list shows.
+        const std::vector<int> listed = ListedFloors();
         const bool up = move == 0 || act(Action::DUp), down = move == 1 || act(Action::DDown);
-        if ((up && mFloor > 0) || (down && mFloor + 1 < floors)) {
-            ShowFloor(mFloor + (up ? -1 : 1));
+        int next = -1;
+        if (up)
+            for (auto it = listed.rbegin(); it != listed.rend(); ++it)
+                if (*it < mFloor) {
+                    next = *it;
+                    break;
+                }
+        if (down)
+            for (int i : listed)
+                if (i > mFloor) {
+                    next = i;
+                    break;
+                }
+        if (next >= 0) {
+            ShowFloor(next);
             Play(MenuSound::Cursor);
         }
         if (act(Action::Y)) {
@@ -921,7 +947,7 @@ void PauseMenu::DrawPrompts(UiPainter& p, const PlayerState& player) const {
             break;
         case PausePage::Map:
             if (mMapWorld == 2 && Dungeon()) {
-                if (Dungeon()->Floors.size() > 1) prompts.push_back({{Action::DUp, Action::DDown}, "Floor"});
+                if (ListedFloors().size() > 1) prompts.push_back({{Action::DUp, Action::DDown}, "Floor"});
                 prompts.push_back({{Action::Y}, WorldOf(mDungeon.Course) == 1 ? "Lorule" : "Hyrule"});
             } else {
                 prompts.push_back({{Action::Y}, mMapWorld == 0 ? "Lorule" : "Hyrule"});
@@ -1250,19 +1276,30 @@ void PauseMenu::DrawDungeon(UiPainter& p, const PlayerState& player) const {
     const int tunic = player.Level(Gear::Tunic);
     const char* head = tunic == 3 ? "MapIcon16LinkB" : tunic == 4 ? "MapIcon16LinkR" : "MapIcon16LinkG";
     const bool keys = player.SmallKeys > 0 || player.BossKey;
-    const int count = int(art.Floors.size()), columns = count > 8 ? 2 : 1, rows = (count + columns - 1) / columns;
+    const std::vector<int> listed = ListedFloors();
+    const int count = int(listed.size()), columns = count > 8 ? 2 : 1, rows = (count + columns - 1) / columns;
     const float listBottom = kMapPanel.Y + kMapPanel.H - 40 - (keys ? 70 : 0);
     const float rowH = std::min(84.0f, (listBottom - y) / float(std::max(1, rows)));
     const float pillW = columns > 1 ? 180 : 220;
-    for (int i = 0; i < count; ++i) {
+    for (int k = 0; k < count; ++k) {
+        const int i = listed[size_t(k)];
         const DungeonPiece& f = art.Floors[size_t(i)];
         const bool shown = i == mFloor;
         const float h = rowH - std::min(12.0f, rowH * 0.15f);
-        const float px = sx + float(i / rows) * (pillW + 70), py = y + float(i % rows) * rowH;
+        const float px = sx + float(k / rows) * (pillW + 70), py = y + float(k % rows) * rowH;
         p.Rect(v.X(px), v.Y(py), v.S(pillW), v.S(h), shown ? kGold : 0xFF1E1308, v.S(std::min(14.0f, h / 2)));
         p.Text("title", FloorName(f.Floor), v.X(px + pillW / 2), v.Y(py + h / 2 - h * 0.32f), v.S(h * 0.62f),
                shown ? kInk : kCream, UiPainter::Align::Center);
         const float hs = std::min(44.0f, h + 4);
+        // The boss's floor: the game's skull on its button, on a dark round
+        // backing as the touch screen draws it (white on the gold button
+        // would hardly show).
+        if (art.BossFloor != 0 && f.Floor == art.BossFloor) {
+            const float ss = std::min(40.0f, h - 8), cx = px + 12 + ss / 2, cy = py + h / 2;
+            const float rr = ss * 0.56f;
+            p.Rect(v.X(cx - rr), v.Y(cy - rr), v.S(2 * rr), v.S(2 * rr), 0xFF5A2A10, v.S(rr));
+            p.SpriteFit("MapIcon32Boss", v.X(cx - ss / 2), v.Y(cy - ss / 2), v.S(ss), v.S(ss));
+        }
         if (f.Floor == mDungeon.LinkFloor)
             p.SpriteFit(head, v.X(px + pillW + 12), v.Y(py + (h - hs) / 2), v.S(hs), v.S(hs));
         mHits.push_back({{px, py, pillW, h}, 5, i});

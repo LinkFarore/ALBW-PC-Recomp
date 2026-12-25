@@ -26,6 +26,10 @@ cp "$repo/runtime/third_party/imgui/LICENSE.txt" "$stage/licenses/imgui-LICENSE.
 cp "$repo/runtime/third_party/fonts/LICENSE-Roboto.txt" "$stage/licenses/"
 cp "$repo/runtime/third_party/fonts/LICENSE-RocknRollOne.txt" "$stage/licenses/"
 cp "$repo/runtime/third_party/fonts/LICENSE-ReggaeOne.txt" "$stage/licenses/"
+# Where each game function lies in the program, so a crash report in albw.log
+# names the game functions on the stack (made from the unstripped build).
+if [ $platform = windows ]; then program="$build/albw.exe"; else program="$build/albw"; fi
+python3 "$repo/tools/make_function_map.py" "$program" "$stage/albw-functions.map"
 if [ $platform = windows ]; then
     llvm-strip-18 -o "$stage/albw.exe" "$build/albw.exe"
     cp "$build/albw.exe" "$out/$name-unstripped.exe"   # keep: crash reports are read against it

@@ -61,6 +61,11 @@ struct DungeonMapArt {
     std::vector<DungeonPiece> Floors;  // top floor first
     std::vector<DungeonPiece> Rooms;
     std::vector<DungeonIcon> Icons;
+    // The course's FLR entry: the floors its floor list can show (Low..High),
+    // the boss's floor (a skull on its button; 0: none), and a floor hidden
+    // until a dungeon flag is set (the Swamp Palace's 2F, flag 30; 0: none).
+    bool HasFloorRule = false;
+    int LowFloor = 0, HighFloor = 0, BossFloor = 0, HiddenFloor = 0, HiddenFlag = 0;
     const DungeonPiece* FloorPiece(int floor) const;
     // Where Link comes in: the entrance mark's floor, else 1F, else the
     // floor nearest the ground.
@@ -98,6 +103,9 @@ struct DungeonState {
     bool RoomShown(int floor, int room) const;
     // Whether the touch screen shows this mark now.
     bool IconShown(const DungeonIcon& icon) const;
+    // Whether the floor list shows this floor (the course's FLR rule; the
+    // floor Link is on always).
+    bool FloorListed(const DungeonMapArt& art, int floor) const;
 };
 // `rooms` false: only the course and Link's floor (a few reads, for every
 // frame); true also reads the rooms seen and the dungeon's flags.

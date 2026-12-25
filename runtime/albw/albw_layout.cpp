@@ -776,7 +776,7 @@ UiArtList HudArt(float lettering) {
     // keys.
     for (const char* name : {"DungeonMapBase_00", "MapIconStairUp", "MapIconStairDown", "MapIconEntrance",
                              "MapIconTreasureBox", "MapIconKey", "MapIconLockedDoor", "MapIconBossDoor",
-                             "MapIconWarpPoint"})
+                             "MapIconWarpPoint", "MapIcon32Boss"})
         add("Archive/Lyt_Dungeon.arc", name);
     for (const char* name : {"KeySmall_00", "KeyBoss_00"}) add(game, name);
     // The Collection page (Lyt_Collect.arc's pictures).
