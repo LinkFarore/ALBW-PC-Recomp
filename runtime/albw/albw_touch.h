@@ -38,6 +38,41 @@ constexpr TouchSpot kMapZoom{25, 18};    // + / -
 // remove it), the Hyrule/Lorule map button (247, 178), scrolling the zoomed
 // map (its edge arrows, or drag).
 
+// Where the bell's destination map draws a weather vane (the middle of its
+// icon), touch-screen pixels, from its place in the world (x, z): 0.67
+// pixels a world unit.  Measured on the game's own icons (USA, Lorule:
+// Skull Woods, Lorule Castle and Misery Mire agree within a pixel).
+TouchSpot VaneSpot(float x, float z);
+// The destination map's OK button (once a vane is chosen).
+constexpr TouchSpot kTravelOk{240, 226};
+
+// Irene's travel, for the pause menu's Map page: rings the bell, then on the
+// game's own destination map touches the chosen vane and OK, so the game
+// flies Link there itself (as a player on the 3DS would; the port moves
+// nothing).
+class IreneTravel {
+public:
+    void Start(TouchSpot vane) {
+        mVane = vane;
+        mStage = Stage::Ring;
+        mFrames = 0;
+        mOkTries = 0;
+    }
+    bool Active() const { return mStage != Stage::Idle; }
+    // Stops (a state loaded, the game reset): nothing more is touched.
+    void Cancel() { mStage = Stage::Idle; }
+    // One game frame, with what the game shows (albw_context.h).  Returns a
+    // spot to tap now; while `canTap` is false (a tap is still being made)
+    // a tap that's due waits.  If it gives up, `failure` says why.
+    std::optional<TouchSpot> Update(const UiState& ui, bool canTap, std::string* failure);
+
+private:
+    enum class Stage { Idle, Ring, WaitMap, Settle, Chosen } mStage = Stage::Idle;
+    TouchSpot mVane{};
+    int mFrames = 0;
+    int mOkTries = 0;
+};
+
 class TouchInput {
 public:
     // One frame.  `held` are the actions held now; (rx, ry) the right stick
@@ -52,6 +87,8 @@ public:
     // A scripted tap at `spot` (the pause menu opens the game's screens so).
     void Tap(TouchSpot spot) { StartTap(spot); }
     bool Tapping() const { return mTapFrames > 0; }
+    TouchSpot TapSpot() const { return mTap; }
+    void CancelTap() { mTapFrames = 0; }
 
 private:
     void StartTap(TouchSpot spot);

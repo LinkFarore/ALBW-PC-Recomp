@@ -583,6 +583,17 @@ int SelfTest::Run() {
         Do("follow 900", 900);
         NotBlack(Shot("01-title"), "The title screen");
         if (!mStopped && mSteps.back().Outcome == Result::Pass) Note(Result::Pass, "The title screen appeared.");
+        // The weather vanes for the pause Map page (Irene's travel): nine in
+        // Hyrule and thirteen in Lorule, from the game's field data.
+        std::ifstream log(mDir / "game.log");
+        bool vanes = false;
+        for (std::string line; std::getline(log, line);)
+            if (const size_t at = line.find("weather vanes: "); at != std::string::npos) {
+                vanes = true;
+                if (std::atoi(line.c_str() + at + 15) != 22)
+                    Note(Result::Fail, "The game data gave " + line.substr(at + 15) + " weather vanes, not 22.");
+            }
+        if (!vanes) Note(Result::Fail, "The weather vanes weren't loaded (no \"weather vanes:\" line in game.log).");
     }
 
     if (!mStopped) {

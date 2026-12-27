@@ -111,7 +111,7 @@ prompts show your own buttons.
   </tr>
   <tr>
     <td align="center"><sub><b>Gear</b>: your equipment, pendants and collections, with the game's descriptions.</sub></td>
-    <td align="center"><sub><b>Map</b>: Hyrule and Lorule from the game's own maps, zoomable, Link where he is.</sub></td>
+    <td align="center"><sub><b>Map</b>: Hyrule and Lorule from the game's own maps, zoomable, Link where he is, the weather vanes you've found; fly to one with Irene.</sub></td>
   </tr>
   <tr>
     <td><img src="docs/images/pause-dungeon-map.jpg" alt="Dungeon map with floors"></td>

@@ -434,6 +434,7 @@ void PauseMenu::SetPage(PausePage page, const PlayerState& player) {
     mCursorTime = -10;
     mMessage.clear();
     mConfirm = {};
+    mChoosing = false;
     if (page == PausePage::Save) RefreshSlots();
     if (page == PausePage::Map) {
         if (const DungeonMapArt* art = Dungeon()) {
@@ -481,6 +482,49 @@ void PauseMenu::CenterMapOnLink(const PlayerState& player) {
     }
 }
 
+std::vector<int> PauseMenu::FoundVanes(int world) const {
+    std::vector<int> out;
+    if (!mDungeonMaps) return out;
+    const auto& vanes = mDungeonMaps->Vanes();
+    for (size_t i = 0; i < vanes.size() && i < mVaneFound.size(); ++i)
+        if (vanes[i].World == world && mVaneFound[i]) out.push_back(int(i));
+    return out;
+}
+
+void PauseMenu::ChooseVane(int index, const PlayerState& player) {
+    // Irene comes where the bell can be rung (the game's own rule: the HUD
+    // crosses the bell out elsewhere), and flies within that world.
+    const int world = WorldOf(player.Course);
+    const std::vector<int> found = FoundVanes(mMapWorld);
+    const char* why = nullptr;
+    if (!player.HasBell()) why = "Irene's bell isn't yours yet.";
+    else if (mMapWorld != 2 && world >= 0 && world != mMapWorld) why = "Irene flies within the world Link is in.";
+    else if (mMapWorld == 2 || !mBellUsable) why = "Irene can't come here.";
+    else if (found.empty()) why = "No weather vanes found here yet.";
+    if (why) {
+        mMessage = why;
+        mMessageTime = mNow;
+        Play(MenuSound::NotAllowed);
+        return;
+    }
+    if (std::find(found.begin(), found.end(), index) == found.end()) {
+        // The nearest to Link (or to the middle of the view).
+        const auto& vanes = mDungeonMaps->Vanes();
+        const bool onMap = player.PositionValid && player.Course == (mMapWorld == 0 ? kCourseFieldLight : kCourseFieldDark);
+        const float px = onMap ? player.PosX : (mMapX - kMapPixels / 2) / 2;
+        const float pz = onMap ? player.PosZ : (mMapY - kMapPixels / 2) / 2;
+        float best = 1e30f;
+        for (int i : found) {
+            const float d = std::hypot(vanes[size_t(i)].X - px, vanes[size_t(i)].Z - pz);
+            if (d < best) best = d, index = i;
+        }
+    }
+    mChoosing = true;
+    mVane = index;
+    mVaneTime = mNow;
+    Play(MenuSound::Decide);
+}
+
 void PauseMenu::RefreshSlots() {
     for (int i = 0; i < kSaveSlots; ++i) mSlots[size_t(i)] = mHooks.Slot ? mHooks.Slot(i + 1) : SlotInfo{};
 }
@@ -488,6 +532,9 @@ void PauseMenu::RefreshSlots() {
 void PauseMenu::Back() {
     if (mConfirm.Kind != Confirm::What::None) {
         mConfirm = {};
+        Play(MenuSound::Cancel);
+    } else if (mPage == PausePage::Map && mChoosing) {
+        mChoosing = false;  // as B: back from choosing a vane
         Play(MenuSound::Cancel);
     } else {
         Close();
@@ -617,6 +664,14 @@ bool PauseMenu::Update(const ActionSet& pressed, ActionSet& held, float stickX, 
         if (fresh.Valid) player = fresh;
         mDungeon = ReadDungeonState(memory);
         if (mMapWorld == 2 && !Dungeon()) mMapWorld = std::max(0, WorldOf(player.Course));
+        // The weather vanes found (their event flags).
+        mVaneFound.assign(mDungeonMaps ? mDungeonMaps->Vanes().size() : 0, false);
+        for (size_t i = 0; i < mVaneFound.size(); ++i) {
+            bool set = false;
+            mVaneFound[i] = ReadEventFlag(memory, mDungeonMaps->Vanes()[i].Flag, &set) && set;
+        }
+        mChoosing = false;
+        mTravel = nullptr;
     }
     // Leaving the field (a load, a cutscene) closes it.
     if (!enabled) {
@@ -662,7 +717,7 @@ bool PauseMenu::Update(const ActionSet& pressed, ActionSet& held, float stickX, 
     if (pointer.Present)
         for (const auto& h : mHits)
             if (h.Area.Contains(mx, my)) hover = &h;
-    bool clickA = false;
+    bool clickA = false, flyNow = false;
     ActionSet clickedAction;
     if (pointer.Clicked && mConfirm.Kind != Confirm::What::None && (!hover || (hover->Kind != 3 && hover->Kind != 4))) {
         mConfirm = {};  // a click beside the question: no
@@ -688,12 +743,21 @@ bool PauseMenu::Update(const ActionSet& pressed, ActionSet& held, float stickX, 
                 Play(MenuSound::Cursor);
             }
             break;
+        case 6:
+            // A weather vane: chooses it; the one chosen, again, flies there.
+            if (mChoosing && mVane == hover->Value) flyNow = true;
+            else ChooseVane(hover->Value, player);
+            break;
         default: break;
         }
     } else if (hover && pointer.Moved && hover->Kind == 2 && mConfirm.Kind == Confirm::What::None) {
         MoveCursorTo(hover->Value, player);
     } else if (hover && pointer.Moved && hover->Kind == 4) {
         mConfirm.Yes = hover->Value != 0;
+    } else if (hover && pointer.Moved && hover->Kind == 6 && mChoosing && mVane != hover->Value) {
+        mVane = hover->Value;
+        mVaneTime = now;
+        Play(MenuSound::Cursor);
     }
     auto act = [&](Action a) { return edge(a) || clickedAction[size_t(a)]; };
 
@@ -714,6 +778,9 @@ bool PauseMenu::Update(const ActionSet& pressed, ActionSet& held, float stickX, 
             mConfirm = {};
             Play(MenuSound::Cancel);
         }
+    } else if (mPage == PausePage::Map && mChoosing && act(Action::B)) {
+        mChoosing = false;
+        Play(MenuSound::Cancel);
     } else if ((act(Action::Start) && now > mOpenTime) || act(Action::B)) {
         Close();
     } else if (act(Action::L)) {
@@ -750,6 +817,52 @@ bool PauseMenu::Update(const ActionSet& pressed, ActionSet& held, float stickX, 
         } else if (act(Action::A)) {
             Play(MenuSound::Decide);
             ShowFloor(LinkFloorIndex(*Dungeon(), mDungeon));
+        } else if (act(Action::Bell)) {
+            ChooseVane(-1, player);  // says why not
+        }
+    } else if (mPage == PausePage::Map && mChoosing && mVane >= 0) {
+        // Choosing where Irene flies: the pad or the stick goes to the
+        // nearest vane that way, A flies there (B goes back, above).
+        const auto& vanes = mDungeonMaps->Vanes();
+        if (move >= 0) {
+            static constexpr float kDir[4][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
+            const WeatherVane& from = vanes[size_t(mVane)];
+            int best = -1;
+            float bestScore = 1e30f;
+            for (int i : FoundVanes(mMapWorld)) {
+                const float dx = vanes[size_t(i)].X - from.X, dz = vanes[size_t(i)].Z - from.Z;
+                const float along = dx * kDir[move][0] + dz * kDir[move][1];
+                const float across = std::fabs(dx * kDir[move][1] - dz * kDir[move][0]);
+                // Within 60 degrees of the direction; straight ahead first.
+                if (i == mVane || along <= 0 || across > along * 1.7f) continue;
+                const float score = along + 2 * across;
+                if (score < bestScore) bestScore = score, best = i;
+            }
+            if (best >= 0) {
+                mVane = best;
+                mVaneTime = now;
+                Play(MenuSound::Cursor);
+            } else {
+                Play(MenuSound::NotAllowed);
+            }
+        }
+        const float zoomBefore = mMapZoomTarget;
+        if (act(Action::X)) mMapZoomTarget = mMapZoomTarget >= kZoomMax - 0.01f ? kZoomMin : mMapZoomTarget * 1.5f;
+        if (act(Action::ZR) || pointer.Wheel > 0) mMapZoomTarget = std::min(kZoomMax, mMapZoomTarget * 1.5f);
+        if (act(Action::ZL) || pointer.Wheel < 0) mMapZoomTarget = std::max(kZoomMin, mMapZoomTarget / 1.5f);
+        if (mMapZoomTarget > zoomBefore) Play(MenuSound::ZoomIn);
+        if (mMapZoomTarget < zoomBefore) Play(MenuSound::ZoomOut);
+        // The view follows the chosen vane.
+        const float k = 1 - std::exp(-float(std::clamp(now - mPrevNow, 0.0, 0.1)) * 10);
+        mMapX += (MapPixel(vanes[size_t(mVane)].X) - mMapX) * k;
+        mMapY += (MapPixel(vanes[size_t(mVane)].Z) - mMapY) * k;
+        if (act(Action::A) || flyNow) {
+            // Irene takes it from here: the menu closes, and the bell is
+            // rung on the game's own screens (the caller, TakeTravel).
+            mTravel = &vanes[size_t(mVane)];
+            mChoosing = false;
+            Play(MenuSound::Decide);
+            Close(true);
         }
     } else if (mPage == PausePage::Map) {
         if (act(Action::Y)) {
@@ -757,6 +870,7 @@ bool PauseMenu::Update(const ActionSet& pressed, ActionSet& held, float stickX, 
             CenterMapOnLink(player);
             Play(MenuSound::WorldChange);
         }
+        if (act(Action::Bell)) ChooseVane(-1, player);
         const float zoomBefore = mMapZoomTarget;
         // X steps through the zooms (back to the whole map after the
         // closest); ZR / ZL and the mouse wheel go in and out.
@@ -822,7 +936,7 @@ bool PauseMenu::Update(const ActionSet& pressed, ActionSet& held, float stickX, 
 
     // The game sees none of the buttons while it's open.
     for (Action a : {Action::A, Action::B, Action::X, Action::Y, Action::L, Action::R, Action::ZL, Action::ZR,
-                     Action::Start, Action::Select, Action::DUp, Action::DDown, Action::DLeft, Action::DRight,
+                     Action::Bell, Action::Start, Action::Select, Action::DUp, Action::DDown, Action::DLeft, Action::DRight,
                      Action::PadUp, Action::PadDown, Action::PadLeft, Action::PadRight})
         held.reset(size_t(a));
     if (mInjectStart > 0) held.set(size_t(Action::Start));
@@ -936,6 +1050,7 @@ void PauseMenu::DrawPrompts(UiPainter& p, const PlayerState& player) const {
         std::string Label;
     };
     std::vector<Prompt> prompts;
+    bool close = true;  // B closes the menu (not while choosing a vane)
     if (mConfirm.Kind != Confirm::What::None) {
         prompts.push_back({{Action::A}, "Choose"});
         prompts.push_back({{Action::B}, "Cancel"});
@@ -946,12 +1061,21 @@ void PauseMenu::DrawPrompts(UiPainter& p, const PlayerState& player) const {
             else prompts.push_back({{Action::Y}, "Equip"});
             break;
         case PausePage::Map:
+            if (mChoosing) {
+                prompts.push_back({{Action::A}, "Fly"});
+                prompts.push_back({{Action::B}, "Back"});
+                close = false;
+                break;
+            }
             if (mMapWorld == 2 && Dungeon()) {
                 if (ListedFloors().size() > 1) prompts.push_back({{Action::DUp, Action::DDown}, "Floor"});
                 prompts.push_back({{Action::Y}, WorldOf(mDungeon.Course) == 1 ? "Lorule" : "Hyrule"});
             } else {
                 prompts.push_back({{Action::Y}, mMapWorld == 0 ? "Lorule" : "Hyrule"});
                 prompts.push_back({{Action::X}, "Zoom"});
+                if (player.HasBell() && mBellUsable && WorldOf(player.Course) == mMapWorld &&
+                    !FoundVanes(mMapWorld).empty())
+                    prompts.push_back({{Action::Bell}, "Fly"});
             }
             prompts.push_back({{Action::A}, "Find Link"});
             break;
@@ -967,7 +1091,7 @@ void PauseMenu::DrawPrompts(UiPainter& p, const PlayerState& player) const {
         }
         default: break;
         }
-        prompts.push_back({{Action::B}, "Close"});
+        if (close) prompts.push_back({{Action::B}, "Close"});
     }
     // Right to left from the right edge.
     const float size = 46, gap = 10, between = 40;
@@ -1158,6 +1282,31 @@ void PauseMenu::DrawMap(UiPainter& p, const PlayerState& player) const {
     if (x1 > x0 && y1 > y0)
         p.SpritePart(MapKey(mMapWorld), (x0 - left) / size, (y0 - top) / size, (x1 - left) / size, (y1 - top) / size,
                      v.X(x0), v.Y(y0), v.S(x1 - x0), v.S(y1 - y0));
+    // The weather vanes found, as the bell's destination map draws them; the
+    // one being chosen larger, in a gold ring, over the others.
+    if (mDungeonMaps) {
+        const auto& vanes = mDungeonMaps->Vanes();
+        const char* icon = mMapWorld == 0 ? "WarpIconLNew_00" : "WarpIconDNew_00";
+        const std::vector<int> found = FoundVanes(mMapWorld);
+        for (int pass = 0; pass < 2; ++pass)
+            for (int i : found) {
+                const bool chosen = mChoosing && i == mVane;
+                if (chosen != (pass == 1)) continue;
+                const float vx = left + MapPixel(vanes[size_t(i)].X) * scale;
+                const float vy = top + MapPixel(vanes[size_t(i)].Z) * scale;
+                if (vx < view.X || vx > view.X + view.W || vy < view.Y || vy > view.Y + view.H) continue;
+                const float grow = chosen ? std::min(1.0f, float(mNow - mVaneTime) * 8) : 0;
+                const float s = 46 + 22 * grow + (chosen ? 3 * std::sin(float(mNow) * 6) : 0);
+                if (chosen) {
+                    p.Rect(v.X(vx - s * 0.62f), v.Y(vy - s * 0.62f), v.S(s * 1.24f), v.S(s * 1.24f), kGold,
+                           v.S(s * 0.62f));
+                    p.Rect(v.X(vx - s * 0.55f), v.Y(vy - s * 0.55f), v.S(s * 1.1f), v.S(s * 1.1f), 0xE0101820,
+                           v.S(s * 0.55f));
+                }
+                p.SpriteFit(icon, v.X(vx - s / 2), v.Y(vy - s / 2), v.S(s), v.S(s), mChoosing && !chosen ? 0.7f : 1.0f);
+                mHits.push_back({{vx - s / 2, vy - s / 2, s, s}, 6, i});
+            }
+    }
     // Link, where he is (on this world's overworld).
     const int linkCourse = mMapWorld == 0 ? kCourseFieldLight : kCourseFieldDark;
     const bool here = player.PositionValid && player.Course == linkCourse;
@@ -1178,7 +1327,15 @@ void PauseMenu::DrawMap(UiPainter& p, const PlayerState& player) const {
     p.Text("title", mMapWorld == 0 ? "Hyrule" : "Lorule", v.X(sx), v.Y(195), v.S(64), kGold);
     float y = 290;
     const std::string place = CourseName(player.Course);
-    if (!place.empty()) {
+    if (mChoosing && mVane >= 0 && mDungeonMaps) {
+        p.Text("text", "Irene flies Link to", v.X(sx), v.Y(y), v.S(30), kDim);
+        y += 40;
+        const std::u16string name = mText ? mText->Get(mDungeonMaps->Vanes()[size_t(mVane)].Name) : std::u16string();
+        y += p.Text("title", name.empty() ? u"?" : std::u16string_view(name), v.X(sx), v.Y(y), v.S(48), kCream,
+                    UiPainter::Align::Left, v.S(880)) /
+                 v.U +
+             20;
+    } else if (!place.empty()) {
         p.Text("text", "Link is in", v.X(sx), v.Y(y), v.S(30), kDim);
         y += 40;
         y += p.Text("title", place, v.X(sx), v.Y(y), v.S(40), kCream, UiPainter::Align::Left, v.S(880)) / v.U + 20;
@@ -1195,6 +1352,10 @@ void PauseMenu::DrawMap(UiPainter& p, const PlayerState& player) const {
         const char* icon = tunic == 3 ? "MapIcon16LinkB" : tunic == 4 ? "MapIcon16LinkR" : "MapIcon16LinkG";
         p.SpriteFit(icon, v.X(sx), v.Y(700), v.S(44), v.S(44));
         p.Text("text", here ? "Link" : "Link (not on this map)", v.X(sx + 60), v.Y(704), v.S(30), kCream);
+    }
+    if (!FoundVanes(mMapWorld).empty()) {
+        p.SpriteFit(mMapWorld == 0 ? "WarpIconLNew_00" : "WarpIconDNew_00", v.X(sx), v.Y(756), v.S(44), v.S(44));
+        p.Text("text", "Weather vane found", v.X(sx + 60), v.Y(760), v.S(30), kCream);
     }
     const int zoomPercent = int(std::lround(mMapZoomTarget * 100));
     p.Text("text", "Zoom " + std::to_string(zoomPercent) + "%", v.X(sx), v.Y(820), v.S(30), kDim);

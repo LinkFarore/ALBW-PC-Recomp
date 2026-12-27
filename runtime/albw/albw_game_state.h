@@ -102,6 +102,12 @@ enum Course : int {
 
 PlayerState ReadPlayer(Oot3dNativeGame::NativeA32Memory& memory);
 
+// One of the game file's event flags (the weather vanes' are 920-944: see
+// WeatherVane in albw_dungeon_map.h).  The file in play is at
+// RegionInfo::SaveData; its flags are a bit array at +0x48 (+0x40 in
+// Save_N.bin).  False if the file can't be read (title, loading).
+bool ReadEventFlag(Oot3dNativeGame::NativeA32Memory& memory, int flag, bool* set);
+
 // Puts an item the player has on X (or Y), as the game's Items screen does:
 // an item already on the other button swaps places with what was there.
 // The game reads these records when the button is pressed.  Reads the

@@ -932,11 +932,16 @@ int main(int argc, char** argv) {
             return error;
         };
 
+        albw::IreneTravel travel;  // the pause Map page's flights (albw_touch.h)
+        bool gameFrozen = false;   // the game didn't run last frame (the port's menu, focus pause)
         // ---- The menu ----
         albw::Menu::Hooks hooks;
         hooks.Apply = applySettings;
         hooks.SaveState = saveStateSlot;
-        hooks.LoadState = [&](int slot) { return game.LoadState(statePath(slot).string()); };
+        hooks.LoadState = [&](int slot) {
+            travel.Cancel();
+            return game.LoadState(statePath(slot).string());
+        };
         hooks.StateExists = [&](int slot) { return fs::exists(statePath(slot)); };
         hooks.Quit = [&]() { running = false; };
         albw::Menu menu(settings, settingsPath, userRoot, hooks);
@@ -1209,6 +1214,9 @@ int main(int argc, char** argv) {
         };
         bool pauseWasOpen = false, clearAudioQueue = false;
         uint32_t suppressedButtons = 0;  // game buttons held when a menu closed: kept from the game until let go
+        albw::ActionSet suppressedTouch;  // the same for the touch shortcuts (the pause menu)
+        // The actions that touch the touch screen (albw_touch.h).
+        static constexpr Action kTouchActions[] = {Action::Items, Action::Gear, Action::Bell, Action::MapZoom, Action::Tap};
         // The mouse this frame (for the pause menu).
         bool mouseClicked = false, mouseMoved = false;
         float mouseWheel = 0;
@@ -1217,7 +1225,10 @@ int main(int argc, char** argv) {
         {
             albw::PauseMenu::Hooks ph;
             ph.SaveState = saveStateSlot;
-            ph.LoadState = [&](int slot) { return game.LoadState(statePath(slot).string()); };
+            ph.LoadState = [&](int slot) {
+                travel.Cancel();
+                return game.LoadState(statePath(slot).string());
+            };
             ph.Slot = [&](int slot) {
                 albw::PauseMenu::SlotInfo info;
                 std::error_code ec;
@@ -1381,6 +1392,7 @@ int main(int argc, char** argv) {
                 menu.Notify(error.empty() ? "State saved (slot 1)" : error);
             }
             if (edge(Action::QuickLoad) && !pause.IsOpen()) {
+                travel.Cancel();
                 const auto error = fs::exists(statePath(1)) ? game.LoadState(statePath(1).string())
                                                             : std::string("No state in slot 1 yet (F5 saves)");
                 menu.Notify(error.empty() ? "State loaded (slot 1)" : error);
@@ -1389,6 +1401,7 @@ int main(int argc, char** argv) {
             // The buttons as the player holds them, before the pause menu
             // takes its own: what "let go" is judged by.
             const uint32_t playerButtons = GameButtons(held);
+            const albw::ActionSet playerHeld = held;
             // The pause menu takes Start in the field (and its own buttons while
             // open), when it's on (albw_pause.h).
             {
@@ -1399,7 +1412,13 @@ int main(int argc, char** argv) {
                 }
                 const bool fieldHud = (pauseMenuForced || settings.PortPauseMenu) && menuReady && settings.Layout == albw::LayoutKind::Single &&
                                       layout.Context == albw::UiContext::Field && !layout.UserToggle &&
-                                      layout.Art != nullptr;
+                                      layout.Art != nullptr && !travel.Active();
+                // Irene's bell can be rung: the field's mode with the bell,
+                // and the HUD doesn't cross it out (taken before the menu
+                // opens; the game is held while it's open).
+                if (!pause.IsOpen())
+                    pause.SetBellUsable(ui.Context == albw::UiContext::Field && ui.Mode == 13 &&
+                                        !layout.Hud.BellBlocked);
                 albw::PausePointer pointer;
                 if (!testClick) {
                     int mx = 0, my = 0, ww = 0, wh = 0;
@@ -1428,7 +1447,13 @@ int main(int argc, char** argv) {
                                          now, pointer);
                 // The button that closed it (B, Start, A on Load...) stays
                 // the menu's until it's let go.
-                if (pause.ClosedThisFrame()) suppressedButtons |= playerButtons;
+                if (pause.ClosedThisFrame()) {
+                    suppressedButtons |= playerButtons;
+                    // The touch shortcuts too (the bell button is the Map
+                    // page's: still held, it would ring the bell).
+                    for (Action a : kTouchActions) suppressedTouch[size_t(a)] = playerHeld[size_t(a)];
+                }
+                if (const albw::WeatherVane* vane = pause.TakeTravel()) travel.Start(albw::VaneSpot(vane->X, vane->Z));
                 layout.Pause = pause.IsOpen() ? &pause : nullptr;
                 // The music the game was playing goes on while it's held.
                 if (pause.IsOpen() != pauseWasOpen) {
@@ -1503,6 +1528,29 @@ int main(int argc, char** argv) {
                 touchedLastFrame = false;
                 return;
             }
+            // Touch shortcuts held when the pause menu closed wait until let go.
+            suppressedTouch &= held;
+            held &= ~suppressedTouch;
+            if (travel.Active()) {
+                // Irene's travel rings the bell and answers the game's
+                // destination map; the player's buttons, stick and touches
+                // wait (B would cancel it, a tap could land elsewhere) until
+                // it's done.  It counts game frames only.
+                std::string failure;
+                if (!gameFrozen)
+                    if (const auto spot = travel.Update(ui, !touchInput.Tapping(), &failure)) touchInput.Tap(*spot);
+                if (!failure.empty()) menu.Notify(failure);
+                in.Buttons = 0;
+                in.CirclePadX = in.CirclePadY = 0;
+                for (Action a : kTouchActions) held.reset(size_t(a));
+                mouse.reset();
+                rx = ry = 0;
+            }
+            // The destination map's OK is where the field's Items tab is:
+            // if the map has gone, that touch stops.
+            if (touchInput.Tapping() && touchInput.TapSpot().X == albw::kTravelOk.X &&
+                touchInput.TapSpot().Y == albw::kTravelOk.Y && ui.Context != albw::UiContext::Menu)
+                touchInput.CancelTap();
             const bool whole = albw::WholeTouchScreenShown(albw::ComputeLayout(layout, drawW, drawH));
             const auto touch = touchInput.Update(held, rx, ry, mouse, ui.Mode, ui.Context != albw::UiContext::Unknown, layout, whole);
             touchedLastFrame = mouse.has_value() || (touch.has_value() && !touchInput.Tapping());
@@ -1612,7 +1660,8 @@ int main(int argc, char** argv) {
                         pumpWindow();
                         // The pause menu runs on the input path; otherwise the
                         // raw `hold` / `stick` inputs stay as set.
-                        if (pause.IsOpen()) handleInput({}, 0, 0, false);
+                        // (Irene's travel too: it answers the game's screens.)
+                        if (pause.IsOpen() || travel.Active()) handleInput({}, 0, 0, false);
                         buildUi();
                         pushLayout();
                         if (pauseHold) {
@@ -1963,6 +2012,7 @@ int main(int argc, char** argv) {
             const bool focusPaused = settings.PauseUnfocused && !windowFocused && !control;
             const bool menuPaused = (menuReady && menu.IsOpen() && settings.PauseInMenu) || focusPaused;
             const bool paused = menuPaused || pauseHold;
+            gameFrozen = paused;
             // The port's menu silences the game; the pause menu keeps its
             // music and makes its sounds.
             if (audio && menuPaused != audioPaused) {

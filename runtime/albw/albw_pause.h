@@ -10,7 +10,8 @@
 //   Gear        the Gear screen's things: equipment, pendants, accessories,
 //               and the counted treasures (Pieces of Heart, Maiamai, materials)
 //   Map         Hyrule's and Lorule's maps (the game's pictures), Link on
-//               them; zoom and pan
+//               them; zoom and pan; the weather vanes found, and Irene's
+//               travel to one (through the game's own bell and map)
 //   Saves       three quick-save slots (A saves, X loads, asking first),
 //               the port's settings, and the game's own pause (Quit)
 //
@@ -97,6 +98,17 @@ public:
     // opens the game's own pause).
     bool InjectStart() const { return mInjectStart > 0; }
 
+    // Whether Irene's bell can be rung where Link is (the HUD shows it and
+    // not crossed out), from the frames before the menu opened.
+    void SetBellUsable(bool usable) { mBellUsable = usable; }
+    // The vane the player chose to fly to on the Map page (the menu has
+    // closed); once.  The caller rings the bell (IreneTravel, albw_touch.h).
+    const WeatherVane* TakeTravel() {
+        const WeatherVane* v = mTravel;
+        mTravel = nullptr;
+        return v;
+    }
+
     // Over the whole window.
     void Draw(UiPainter& paint, float width, float height, const PlayerState& player) const;
 
@@ -122,6 +134,11 @@ private:
     void Activate(int index, PlayerState& player);  // A on an element
     void ConfirmYes();
     void CenterMapOnLink(const PlayerState& player);
+    // The weather vanes (indexes into mDungeonMaps->Vanes()) found in a world.
+    std::vector<int> FoundVanes(int world) const;
+    // Starts choosing a vane to fly to (`index`, or the nearest to Link),
+    // or says why Irene can't come.
+    void ChooseVane(int index, const PlayerState& player);
 
     void DrawItems(UiPainter& p, const PlayerState& player) const;
     void DrawCollection(UiPainter& p, const PlayerState& player) const;
@@ -173,6 +190,14 @@ private:
     // its floors, top first; the one before for the fade).
     int mMapWorld = 0;
     const DungeonMaps* mDungeonMaps = nullptr;
+    // The weather vanes: which are found (read when the menu opens), the one
+    // being chosen on the map (mChoosing), and the one chosen.
+    std::vector<bool> mVaneFound;
+    bool mChoosing = false;
+    int mVane = -1;
+    double mVaneTime = -10;
+    const WeatherVane* mTravel = nullptr;
+    bool mBellUsable = false;
     DungeonState mDungeon;  // read when the menu opens (the game is held)
     int mFloor = 0, mFloorFrom = 0;
     double mFloorTime = -10;
@@ -193,8 +218,8 @@ private:
     // Where things were drawn last (design units), for the mouse.
     struct Hit {
         Box Area;
-        int Kind = 0;   // 1 a tab, 2 a cursor element, 3 a prompt, 4 a confirm choice, 5 a dungeon floor
-        int Value = 0;  // the page, element, action, choice or floor
+        int Kind = 0;   // 1 a tab, 2 a cursor element, 3 a prompt, 4 a confirm choice, 5 a dungeon floor, 6 a vane
+        int Value = 0;  // the page, element, action, choice, floor or vane
     };
     mutable std::vector<Hit> mHits;
     // Design units to window pixels, set for each Draw.

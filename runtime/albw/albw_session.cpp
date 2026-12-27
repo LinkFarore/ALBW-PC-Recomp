@@ -110,7 +110,7 @@ Session::Session(const SessionOptions& options, const GpuFactory& makeGpu) {
             if (options.HudArt)
                 std::fprintf(stderr, "[albw] %s\n",
                              mText.Load(*patcher, TextFolder(language) + "/LanguageBoot.szs",
-                                        {"is_", "cl_", "L_Item_00_T_Btn_00", "L_Collect_00_T_Btn_00", "Cancel", "OK",
+                                        {"is_", "cl_", "L_Item_00_T_Btn_00", "L_Collect_00_T_Btn_00", "Cancel", "OK", "loc_name_",
                                          "cmn_TelephoneCall_"}).c_str());
             if (options.TextPatch) std::fprintf(stderr, "[albw] %s\n", AddTextPatches(*patcher, language).c_str());
             if (options.Font != TextFont::Game || options.Icons.Use) {

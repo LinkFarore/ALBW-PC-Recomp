@@ -75,6 +75,18 @@ struct DungeonMapArt {
     std::array<float, 2> TexelOf(float x, float z, float shiftX = 0, float shiftY = 0) const;
 };
 
+// A weather vane Irene can fly to: the field course's map icons of kind 21
+// (World/Byaml/FieldLight_course.byaml and FieldDark's ICN), nine in
+// Hyrule and thirteen in Lorule.  The vane is active once its event flag is
+// set (ReadEventFlag: 920-928 in Hyrule, 932-944 in Lorule); the bell's
+// destination map shows only those, of the world Link is in.
+struct WeatherVane {
+    int World = 0;      // 0 Hyrule, 1 Lorule
+    float X = 0, Z = 0; // world units, as Link's position
+    int Flag = 0;
+    std::string Name;   // the game's message label, "loc_name_hera"
+};
+
 class DungeonMaps {
 public:
     // Decodes every dungeon's pictures into `list` (UiArtList::Drawn) and
@@ -82,9 +94,12 @@ public:
     std::string Load(RomFsPatcher& romfs, UiArtList& list);
     const DungeonMapArt* ForCourse(int course) const;
     bool Empty() const { return mMaps.empty(); }
+    // The weather vanes of both worlds (loaded with the maps).
+    const std::vector<WeatherVane>& Vanes() const { return mVanes; }
 
 private:
     std::vector<DungeonMapArt> mMaps;
+    std::vector<WeatherVane> mVanes;
 };
 
 // The dungeon Link is in, as the game's map manager has it.

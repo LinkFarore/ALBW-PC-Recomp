@@ -244,9 +244,33 @@ std::string DungeonMaps::Load(RomFsPatcher& romfs, UiArtList& list) {
                   [](const DungeonPiece& a, const DungeonPiece& b) { return a.Floor > b.Floor; });
         mMaps.push_back(std::move(map));
     }
+    // The weather vanes (WeatherVane): the field courses' icons of kind 21,
+    // [21, 1, area, ?, 4, 0, flag, 0] with the place's name in MSG
+    // ("LocationNameUpper/loc_name_hera").
+    mVanes.clear();
+    for (int world = 0; world < 2; ++world) {
+        const auto course = romfs.Find(world == 0 ? "World/Byaml/FieldLight_course.byaml"
+                                                  : "World/Byaml/FieldDark_course.byaml");
+        if (!course) continue;
+        const std::vector<uint8_t> cb = romfs.Read(course->first, course->second);
+        const ByamlNode root = ParseByaml(cb.data(), cb.size());
+        const ByamlNode& icn = root["ICN"];
+        for (size_t k = 0; k < icn.Size(); ++k) {
+            const ByamlNode& e = icn[k];
+            if (e["ARG"].Size() < 8 || e["POS"].Size() < 3 || int(e["ARG"][0].Number()) != 21) continue;
+            WeatherVane vane;
+            vane.World = world;
+            vane.X = e["POS"][0].Number(), vane.Z = e["POS"][2].Number();
+            vane.Flag = int(e["ARG"][6].Number());
+            const std::string& message = e["MSG"].Text;
+            vane.Name = message.substr(message.find('/') == std::string::npos ? 0 : message.find('/') + 1);
+            if (vane.Flag > 0 && !vane.Name.empty()) mVanes.push_back(std::move(vane));
+        }
+    }
     std::string report = "dungeon maps: " + std::to_string(mMaps.size()) + " of " +
                          std::to_string(std::size(kDungeons)) + " (" + std::to_string(pixels / 1024) + "k pixels)";
     if (!missing.empty()) report += ", missing " + missing;
+    report += "; weather vanes: " + std::to_string(mVanes.size());
     return report;
 }
 

@@ -771,6 +771,9 @@ UiArtList HudArt(float lettering) {
         list.Art.push_back(map);
     }
     for (const char* link : {"MapIcon16LinkG", "MapIcon16LinkB", "MapIcon16LinkR"}) add("Archive/Lyt_Field.arc", link);
+    // The weather vanes, as the bell's destination map draws them.
+    add("Archive/Lyt_Light.arc", "WarpIconLNew_00");
+    add("Archive/Lyt_Dark.arc", "WarpIconDNew_00");
     // The dungeon maps (albw_dungeon_map.h): the touch screen's stone base,
     // its marks (stairs, entrance, chests, keys, doors, warp points), the
     // keys.

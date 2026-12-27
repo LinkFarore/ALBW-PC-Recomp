@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace albw {
 
@@ -10,7 +11,75 @@ namespace {
 constexpr int kTapPressFrames = 4, kTapReleaseFrames = 3;
 constexpr int kPointerHideFrames = 60 * 4;  // the pointer goes away after 4 s untouched
 constexpr float kPointerSpeed = 5.0f;       // touch pixels per frame at full tilt
+constexpr int kSettleFrames = 100;  // the destination map takes touches ~90 frames after the bell (Lorule)
 }  // namespace
+
+TouchSpot VaneSpot(float x, float z) {
+    return {int(std::lround(179.3f + 0.6707f * x)), int(std::lround(102.9f + 0.6706f * z))};
+}
+
+std::optional<TouchSpot> IreneTravel::Update(const UiState& ui, bool canTap, std::string* failure) {
+    ++mFrames;
+    switch (mStage) {
+    case Stage::Idle: return std::nullopt;
+    case Stage::Ring:
+        // The field, with the bell (mode 13) and no message up.
+        if (mFrames > 2 && canTap && ui.Context == UiContext::Field && ui.Mode == 13 && !ui.MessageOpen) {
+            mStage = Stage::WaitMap;
+            mFrames = 0;
+            std::fprintf(stderr, "[travel] ringing Irene's bell\n");
+            return kBell;
+        }
+        if (mFrames > 120) {
+            mStage = Stage::Idle;
+            if (failure) *failure = "Irene's bell couldn't be rung here.";
+        }
+        return std::nullopt;
+    case Stage::WaitMap:
+        // The destination map is a touch-screen menu (mode 1).
+        if (ui.Context == UiContext::Menu && ui.Mode == 1) {
+            mStage = Stage::Settle;
+            mFrames = 0;
+            std::fprintf(stderr, "[travel] the destination map is up\n");
+        } else if (mFrames > 180) {
+            mStage = Stage::Idle;
+            if (failure) *failure = "Irene didn't answer the bell here.";
+        }
+        return std::nullopt;
+    case Stage::Settle:
+        // Its vanes fly in first.
+        if (ui.Context != UiContext::Menu) {
+            mStage = Stage::Idle;  // closed (B): the player's choice
+            std::fprintf(stderr, "[travel] the destination map closed (%s %d)\n", UiContextName(ui.Context), ui.Mode);
+        } else if (mFrames >= kSettleFrames && canTap) {
+            mStage = Stage::Chosen;
+            mFrames = 0;
+            std::fprintf(stderr, "[travel] touching the vane at %d, %d\n", mVane.X, mVane.Y);
+            return mVane;
+        }
+        return std::nullopt;
+    case Stage::Chosen:
+        if (ui.MessageOpen) {
+            // Irene has come (she talks before she flies): the player's again.
+            mStage = Stage::Idle;
+            std::fprintf(stderr, "[travel] Irene came\n");
+        } else if (ui.Context != UiContext::Menu) {
+            mStage = Stage::Idle;
+            std::fprintf(stderr, "[travel] the destination map closed (%s %d)\n", UiContextName(ui.Context), ui.Mode);
+        } else if ((mFrames >= 45 && !mOkTries) || (mFrames >= 105 && mOkTries == 1)) {
+            // The OK button slides in after the choice; if the map is still
+            // up a second later (the touch came too soon), once more.
+            if (!canTap) return std::nullopt;
+            std::fprintf(stderr, "[travel] OK%s\n", mOkTries ? " (again)" : "");
+            ++mOkTries;
+            return kTravelOk;
+        } else if (mFrames > 165) {
+            mStage = Stage::Idle;
+        }
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
 
 void TouchInput::StartTap(TouchSpot spot) {
     mTap = spot;

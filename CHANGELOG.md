@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Fly with Irene from the pause Map page.** The map shows the weather vanes you've
+  found (the game's own icons, read from your file). With Irene's bell, press the bell
+  button (LT, or 3) or click a vane: the nearest vane to Link is picked, the D-pad or
+  stick moves to the next one that way, and A (or a second click) flies there. The
+  menu closes and the port rings the bell and answers the game's own destination map,
+  so it's the game's own flight with Irene, from anywhere she can come. Where she
+  can't (dungeons, indoors, the other world), the page says so. albw.log notes each
+  step of the flight (`[travel]`).
+
 ## 0.9.10 (2026-12-25)
 
 - **Screen filters** (Esc > Filters). *Scanlines*, an *LCD grid* like the 3DS screen's,

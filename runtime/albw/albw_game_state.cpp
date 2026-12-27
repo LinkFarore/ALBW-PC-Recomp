@@ -43,6 +43,20 @@ bool InLinearHeap(uint32_t address) { return address >= 0x14000000U && address <
 
 }  // namespace
 
+bool ReadEventFlag(Oot3dNativeGame::NativeA32Memory& memory, int flag, bool* set) {
+    // Found with the weather vanes: clearing a vane's bit takes it off the
+    // bell's destination map, in the game itself.
+    constexpr uint32_t kEventFlags = 0x48, kFlagBytes = 0x200;
+    const auto& region = ActiveRegion();
+    uint32_t file = 0;
+    uint8_t byte = 0;
+    if (flag < 0 || uint32_t(flag) / 8 >= kFlagBytes || !region.SaveData || !memory.Read32(region.SaveData, &file) ||
+        !InLinearHeap(file) || !memory.Read8(file + kEventFlags + uint32_t(flag) / 8, &byte))
+        return false;
+    *set = ((byte >> (flag % 8)) & 1) != 0;
+    return true;
+}
+
 PlayerState ReadPlayer(Oot3dNativeGame::NativeA32Memory& memory) {
     PlayerState s;
     const auto& region = ActiveRegion();

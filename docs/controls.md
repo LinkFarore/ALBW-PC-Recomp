@@ -70,5 +70,6 @@ behind is ~4, an icon ~55).
 On by default since 0.9.6 (Esc > Game > "Start opens the port's pause menu"; `--pause-menu` forces it
 on for a run). The port's own UI, drawn from the game's data and art, not from taps on the touch screen
 or crops of it. Start opens it in the field; L/R change page; B, Start or Esc close it. Pages: Items (X/Y
-put an item on that button), Gear, Map (zoom ZL/ZR/X/wheel, pan stick/pad, Y switch world, A find Link),
-Saves (A save, X load, both ask first; Settings; Quit to title). The mouse picks tabs, items and slots.
+put an item on that button), Gear, Map (zoom ZL/ZR/X/wheel, pan stick/pad, Y switch world, A find Link;
+the bell button or a click on a vane chooses a weather vane, the pad moves between vanes, A or a second
+click flies there with Irene), Saves (A save, X load, both ask first; Settings; Quit to title). The mouse picks tabs, items and slots.
